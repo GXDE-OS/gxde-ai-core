@@ -32,6 +32,9 @@ import {
   DiscoveredMCPTool,
   AuthType,
   type ProviderAccount,
+  QuestionType,
+  type Question,
+  ToolConfirmationOutcome,
 } from '@google/gemini-cli-core';
 import type { LoadedSettings } from '../config/settings.js';
 import { type Part, FinishReason } from '@google/genai';
@@ -1671,6 +1674,171 @@ describe('Session', () => {
         .fn()
         .mockRejectedValue(new Error('Disposal failed'));
       await expect(session.dispose()).resolves.toBeUndefined();
+    });
+  });
+
+  describe('ask_user', () => {
+    const questions: Question[] = [
+      {
+        header: '基准',
+        question: '你希望我怎么做？',
+        type: QuestionType.CHOICE,
+        options: [
+          { label: '以 repo1 为基准', description: 'cherry-pick repo2 的提交' },
+          { label: '以 repo2 为基准', description: 'cherry-pick repo1 的提交' },
+        ],
+        placeholder: '请说明其他做法',
+      },
+    ];
+
+    function setUpAskUserTool() {
+      const onConfirm = vi.fn();
+      mockTool.build.mockReturnValue({
+        getDescription: () => 'Asking user: 你希望我怎么做？',
+        getDisplayTitle: () => 'Ask User',
+        getExplanation: () => '',
+        toolLocations: () => [],
+        shouldConfirmExecute: vi.fn().mockResolvedValue({
+          type: 'ask_user',
+          title: 'Ask User',
+          questions,
+          onConfirm,
+        }),
+        execute: vi.fn().mockResolvedValue({ llmContent: '{"answers":{}}' }),
+      });
+      return { onConfirm };
+    }
+
+    async function runAskUserPrompt() {
+      mockSendMessageStream
+        .mockReturnValueOnce(
+          createMockStream([
+            {
+              type: GeminiEventType.ToolCallRequest,
+              value: {
+                callId: 'call-ask-1',
+                name: 'ask_user',
+                args: { questions },
+                isClientInitiated: false,
+                prompt_id: 'prompt-1',
+              },
+            },
+          ]),
+        )
+        .mockReturnValueOnce(
+          createMockStream([{ type: GeminiEventType.Content, value: '' }]),
+        );
+
+      await session.prompt({
+        sessionId: 'session-1',
+        prompt: [{ type: 'text', text: 'Pick a base' }],
+      });
+    }
+
+    it('should send the questions in request meta and flatten choices into options', async () => {
+      const { onConfirm } = setUpAskUserTool();
+      mockConnection.requestPermission.mockResolvedValue({
+        outcome: { outcome: 'selected', optionId: 'ask_user/choice:1' },
+      });
+
+      await runAskUserPrompt();
+
+      expect(mockConnection.requestPermission).toHaveBeenCalledWith(
+        expect.objectContaining({
+          _meta: {
+            'gxde-ai-core': {
+              askUser: {
+                questions: [
+                  expect.objectContaining({
+                    header: '基准',
+                    question: '你希望我怎么做？',
+                    type: 'choice',
+                    placeholder: '请说明其他做法',
+                  }),
+                ],
+              },
+            },
+          },
+          options: [
+            expect.objectContaining({ name: '以 repo1 为基准' }),
+            expect.objectContaining({ name: '以 repo2 为基准' }),
+            {
+              optionId: ToolConfirmationOutcome.Cancel,
+              name: 'Cancel',
+              kind: 'reject_once',
+            },
+          ],
+        }),
+      );
+
+      expect(onConfirm).toHaveBeenCalledWith(
+        ToolConfirmationOutcome.ProceedOnce,
+        { answers: { '0': '以 repo2 为基准' } },
+      );
+    });
+
+    it('should render the questions into the tool call content', async () => {
+      setUpAskUserTool();
+      mockConnection.requestPermission.mockResolvedValue({
+        outcome: { outcome: 'selected', optionId: 'ask_user/choice:0' },
+      });
+
+      await runAskUserPrompt();
+
+      const sentContent = mockConnection.requestPermission.mock.calls.flatMap(
+        ([request]) => request.toolCall.content ?? [],
+      ) as Array<{ type: string; content?: { text?: string } }>;
+      const text = sentContent
+        .filter((item) => item.type === 'content')
+        .map((item) => item.content?.text ?? '')
+        .join('\n');
+
+      expect(text).toContain('你希望我怎么做？');
+      expect(text).toContain('1. 以 repo1 为基准 — cherry-pick repo2 的提交');
+      expect(text).toContain('Other: 请说明其他做法');
+    });
+
+    it('should forward answers supplied in the response meta', async () => {
+      const { onConfirm } = setUpAskUserTool();
+      mockConnection.requestPermission.mockResolvedValue({
+        outcome: {
+          outcome: 'selected',
+          optionId: 'ask_user/submit',
+          _meta: {
+            'gxde-ai-core': {
+              askUser: { answers: { '0': '2.5 折中方案：两边都保留' } },
+            },
+          },
+        },
+      });
+
+      await runAskUserPrompt();
+
+      expect(onConfirm).toHaveBeenCalledWith(
+        ToolConfirmationOutcome.ProceedOnce,
+        { answers: { '0': '2.5 折中方案：两边都保留' } },
+      );
+    });
+
+    it('should fail the tool call when the user cancels', async () => {
+      const { onConfirm } = setUpAskUserTool();
+      mockConnection.requestPermission.mockResolvedValue({
+        outcome: { outcome: 'cancelled' },
+      });
+
+      await runAskUserPrompt();
+
+      expect(onConfirm).toHaveBeenCalledWith(ToolConfirmationOutcome.Cancel, {
+        answers: {},
+      });
+      expect(mockConnection.sessionUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: expect.objectContaining({
+            sessionUpdate: 'tool_call_update',
+            status: 'failed',
+          }),
+        }),
+      );
     });
   });
 });

@@ -59,6 +59,10 @@ import {
   toAcpToolKind,
   buildAvailableModes,
   RequestPermissionResponseSchema,
+  toAskUserMeta,
+  toAskUserPermissionOptions,
+  formatAskUserQuestions,
+  parseAskUserResponse,
 } from './acpUtils.js';
 import { z } from 'zod';
 import { getAcpErrorMessage } from './acpErrors.js';
@@ -787,6 +791,11 @@ export class Session {
       if (confirmationDetails) {
         const content: acp.ToolCallContent[] = [];
 
+        const isAskUser = confirmationDetails.type === 'ask_user';
+        const askUserQuestions = isAskUser
+          ? confirmationDetails.questions
+          : undefined;
+
         if (confirmationDetails.type === 'edit') {
           content.push({
             type: 'diff',
@@ -799,6 +808,16 @@ export class Session {
                 : confirmationDetails.newContent === ''
                   ? 'delete'
                   : 'modify',
+            },
+          });
+        }
+
+        if (askUserQuestions) {
+          content.push({
+            type: 'content',
+            content: {
+              type: 'text',
+              text: formatAskUserQuestions(askUserQuestions),
             },
           });
         }
@@ -822,11 +841,16 @@ export class Session {
 
         const params: acp.RequestPermissionRequest = {
           sessionId: this.id,
-          options: toPermissionOptions(
-            confirmationDetails,
-            this.context.config,
-            this.settings.merged.security.enablePermanentToolApproval,
-          ),
+          options: askUserQuestions
+            ? toAskUserPermissionOptions(askUserQuestions)
+            : toPermissionOptions(
+                confirmationDetails,
+                this.context.config,
+                this.settings.merged.security.enablePermanentToolApproval,
+              ),
+          ...(askUserQuestions
+            ? { _meta: toAskUserMeta(askUserQuestions) }
+            : {}),
           toolCall: {
             toolCallId: callId,
             status: 'pending',
@@ -841,24 +865,35 @@ export class Session {
           await this.connection.requestPermission(params),
         );
 
-        const outcome =
-          output.outcome.outcome === 'cancelled'
+        const askUserResponse = askUserQuestions
+          ? parseAskUserResponse(output, askUserQuestions)
+          : undefined;
+
+        const outcome = askUserResponse
+          ? askUserResponse.outcome
+          : output.outcome.outcome === 'cancelled'
             ? ToolConfirmationOutcome.Cancel
             : z
                 .nativeEnum(ToolConfirmationOutcome)
                 .parse(output.outcome.optionId);
 
-        await confirmationDetails.onConfirm(outcome);
+        if (askUserResponse) {
+          await confirmationDetails.onConfirm(outcome, {
+            answers: askUserResponse.answers,
+          });
+        } else {
+          await confirmationDetails.onConfirm(outcome);
 
-        // Update policy to enable Always Allow persistence
-        await updatePolicy(
-          tool,
-          outcome,
-          confirmationDetails,
-          this.context,
-          this.context.messageBus,
-          invocation,
-        );
+          // Update policy to enable Always Allow persistence
+          await updatePolicy(
+            tool,
+            outcome,
+            confirmationDetails,
+            this.context,
+            this.context.messageBus,
+            invocation,
+          );
+        }
 
         switch (outcome) {
           case ToolConfirmationOutcome.Cancel: {

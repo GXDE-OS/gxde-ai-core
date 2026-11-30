@@ -98,6 +98,68 @@ to read or write files, it does so through the ACP client. This is a security
 feature that ensures the agent only has access to the files that the client (and
 by extension, the user) has explicitly allowed.
 
+### Asking the user questions
+
+The `ask_user` tool lets the agent ask the user to pick between options, type a
+free-form answer, or do both at once. Over ACP it travels through
+`session/request_permission`, because that is the only method that blocks the
+turn until the user replies.
+
+`session/request_permission` can only carry a flat list of options and returns a
+single `optionId`, which cannot express a question with an automatically added
+"Other" field, multi-select, free-form text, or several questions in one call.
+The full question set therefore travels in the ACP reserved `_meta` field:
+
+```jsonc
+// agent -> client, params._meta
+{
+  "gxde-ai-core": {
+    "askUser": {
+      "questions": [
+        {
+          "header": "Approach",
+          "question": "你希望我怎么做？",
+          "type": "choice", // or "text", "yesno"
+          "multiSelect": false,
+          "placeholder": "请说明其他做法",
+          "options": [
+            { "label": "以 repo1 为基准", "description": "..." },
+            { "label": "以 repo2 为基准", "description": "..." },
+          ],
+        },
+      ],
+    },
+  },
+}
+```
+
+To answer, the client returns the usual selected outcome with the answers keyed
+by question index, matching the shape the terminal UI produces:
+
+```jsonc
+// client -> agent, response
+{
+  "outcome": {
+    "outcome": "selected",
+    "optionId": "ask_user/submit",
+    "_meta": {
+      "gxde-ai-core": {
+        "askUser": { "answers": { "0": "以 repo1 为基准" } },
+      },
+    },
+  },
+}
+```
+
+Indexes that are missing, out of range or blank are dropped, so the client can
+submit a partially answered set. Returning `{"outcome": "cancelled"}` cancels
+the question, and the tool reports that the user dismissed it.
+
+Clients that ignore `_meta` still work for the common case: a single plain
+choice question is flattened into one permission option per choice, so picking
+an option answers it. The question text is also rendered into the tool call
+content, so it is visible in any client that displays tool call content.
+
 ## Debugging and telemetry
 
 You can get insights into the ACP communication and the agent's behavior through
