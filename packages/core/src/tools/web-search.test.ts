@@ -4,42 +4,29 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {
-  describe,
-  it,
-  expect,
-  vi,
-  beforeEach,
-  afterEach,
-  type Mock,
-} from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { WebSearchTool, type WebSearchToolParams } from './web-search.js';
 import type { Config } from '../config/config.js';
-import { GeminiClient } from '../core/client.js';
+
 import { ToolErrorType } from './tool-error.js';
 import { createMockMessageBus } from '../test-utils/mock-message-bus.js';
 
-// Mock GeminiClient and Config constructor
-vi.mock('../core/client.js');
-vi.mock('../config/config.js');
+vi.mock('../providers/search-keys.js', () => ({
+  loadSearchKey: vi.fn().mockResolvedValue(undefined),
+}));
 
 describe('WebSearchTool', () => {
   const abortSignal = new AbortController().signal;
-  let mockGeminiClient: GeminiClient;
+  const generateContent = vi.fn();
+  const getContentGeneratorConfig = vi.fn();
   let tool: WebSearchTool;
 
   beforeEach(() => {
     const mockConfigInstance = {
-      getGeminiClient: () => mockGeminiClient,
-      get geminiClient() {
-        return mockGeminiClient;
-      },
-      getProxy: () => undefined,
-      generationConfigService: {
-        getResolvedConfig: vi.fn().mockImplementation(({ model }) => ({
-          model,
-          sdkConfig: {},
-        })),
+      getContentGeneratorConfig,
+      getContentGenerator: () => ({ generateContent }),
+      modelConfigService: {
+        getResolvedConfig: () => ({ model: 'grounding-model' }),
       },
     } as unknown as Config;
     (
@@ -48,12 +35,15 @@ describe('WebSearchTool', () => {
     (
       mockConfigInstance as unknown as { config: Config; promptId: string }
     ).promptId = 'test-prompt-id';
-    mockGeminiClient = new GeminiClient(mockConfigInstance);
+    generateContent.mockReset();
+    getContentGeneratorConfig.mockReset();
     tool = new WebSearchTool(mockConfigInstance, createMockMessageBus());
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
   });
 
   describe('build', () => {
@@ -90,9 +80,9 @@ describe('WebSearchTool', () => {
   });
 
   describe('execute', () => {
-    it('should return search results for a successful query', async () => {
+    it('rejects ungrounded model text even when the request succeeded', async () => {
       const params: WebSearchToolParams = { query: 'successful query' };
-      (mockGeminiClient.generateContent as Mock).mockResolvedValue({
+      generateContent.mockResolvedValue({
         candidates: [
           {
             content: {
@@ -106,18 +96,17 @@ describe('WebSearchTool', () => {
       const invocation = tool.build(params);
       const result = await invocation.execute({ abortSignal });
 
-      expect(result.llmContent).toBe(
-        'Web search results for "successful query":\n\n<untrusted_context>\nHere are your results.\n</untrusted_context>',
-      );
-      expect(result.returnDisplay).toBe(
-        'Search results for "successful query" returned.',
-      );
+      expect(result.error?.type).toBe(ToolErrorType.WEB_SEARCH_FAILED);
+      expect(result.llmContent).not.toContain('Here are your results.');
+      expect(generateContent.mock.calls[0][0].config.tools).toEqual([
+        { googleSearch: {} },
+      ]);
       expect(result.sources).toBeUndefined();
     });
 
     it('should handle no search results found', async () => {
       const params: WebSearchToolParams = { query: 'no results query' };
-      (mockGeminiClient.generateContent as Mock).mockResolvedValue({
+      generateContent.mockResolvedValue({
         candidates: [
           {
             content: {
@@ -131,16 +120,74 @@ describe('WebSearchTool', () => {
       const invocation = tool.build(params);
       const result = await invocation.execute({ abortSignal });
 
-      expect(result.llmContent).toBe(
-        'No search results or information found for query: "no results query"',
+      expect(result.error?.type).toBe(ToolErrorType.WEB_SEARCH_FAILED);
+      expect(result.returnDisplay).toContain('no verifiable web sources');
+    });
+
+    it('does not send a Google search to a DeepSeek model', async () => {
+      vi.stubEnv('GEMINI_API_KEY', '');
+      getContentGeneratorConfig.mockReturnValue({
+        providerAccount: { protocol: 'openai' },
+      });
+      const result = await tool
+        .build({ query: 'GXDE 桌面环境' })
+        .execute({ abortSignal });
+      expect(result.error?.message).toContain('web_search');
+      expect(generateContent).not.toHaveBeenCalled();
+    });
+
+    it('uses a dedicated Gemini key for Google grounding while chatting with DeepSeek', async () => {
+      vi.stubEnv('GEMINI_API_KEY', 'test-google-key');
+      getContentGeneratorConfig.mockReturnValue({
+        providerAccount: { protocol: 'openai' },
+        apiKey: 'chat-key',
+      });
+      const fetchMock = vi.fn().mockResolvedValue(
+        Response.json({
+          candidates: [
+            {
+              groundingMetadata: {
+                groundingChunks: [{ web: { uri: 'https://example.org/gxde' } }],
+              },
+            },
+          ],
+        }),
       );
-      expect(result.returnDisplay).toBe('No information found.');
+      vi.stubGlobal('fetch', fetchMock);
+      const result = await tool
+        .build({ query: 'GXDE 桌面环境' })
+        .execute({ abortSignal });
+      expect(result.error).toBeUndefined();
+      expect(result.llmContent).toContain('https://example.org/gxde');
+      expect(String(fetchMock.mock.calls[0][0])).toContain(
+        'generativelanguage.googleapis.com',
+      );
+      expect(generateContent).not.toHaveBeenCalled();
+    });
+
+    it('returns Google source links even if narration is empty', async () => {
+      generateContent.mockResolvedValue({
+        candidates: [
+          {
+            groundingMetadata: {
+              groundingChunks: [
+                { web: { uri: 'https://example.org/gxde', title: 'GXDE' } },
+              ],
+            },
+          },
+        ],
+      });
+      const result = await tool
+        .build({ query: 'GXDE' })
+        .execute({ abortSignal });
+      expect(result.error).toBeUndefined();
+      expect(result.llmContent).toContain('https://example.org/gxde');
     });
 
     it('should return a WEB_SEARCH_FAILED error on failure', async () => {
       const params: WebSearchToolParams = { query: 'error query' };
       const testError = new Error('API Failure');
-      (mockGeminiClient.generateContent as Mock).mockRejectedValue(testError);
+      generateContent.mockRejectedValue(testError);
 
       const invocation = tool.build(params);
       const result = await invocation.execute({ abortSignal });
@@ -153,7 +200,7 @@ describe('WebSearchTool', () => {
 
     it('should correctly format results with sources and citations wrapped in untrusted_context', async () => {
       const params: WebSearchToolParams = { query: 'grounding query' };
-      (mockGeminiClient.generateContent as Mock).mockResolvedValue({
+      generateContent.mockResolvedValue({
         candidates: [
           {
             content: {
@@ -194,15 +241,13 @@ Sources:
 </untrusted_context>`;
 
       expect(result.llmContent).toBe(expectedLlmContent);
-      expect(result.returnDisplay).toBe(
-        'Search results for "grounding query" returned.',
-      );
+      expect(result.returnDisplay).toContain('https://example.com');
       expect(result.sources).toHaveLength(2);
     });
 
     it('should insert markers at correct byte positions for multibyte text', async () => {
       const params: WebSearchToolParams = { query: 'multibyte query' };
-      (mockGeminiClient.generateContent as Mock).mockResolvedValue({
+      generateContent.mockResolvedValue({
         candidates: [
           {
             content: {
@@ -268,8 +313,8 @@ Sources:
 </untrusted_context>`;
 
       expect(result.llmContent).toBe(expectedLlmContent);
-      expect(result.returnDisplay).toBe(
-        'Search results for "multibyte query" returned.',
+      expect(result.returnDisplay).toContain(
+        'https://example.test/japanese-greeting',
       );
       expect(result.sources).toHaveLength(3);
     });

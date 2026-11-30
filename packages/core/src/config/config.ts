@@ -51,6 +51,7 @@ import {
   setGeminiMdFilename,
   getCurrentGeminiMdFilename,
 } from '../tools/memoryTool.js';
+import { QwenWebSearchTool } from '../tools/qwen-web-search.js';
 import { WebSearchTool } from '../tools/web-search.js';
 import { AskUserTool } from '../tools/ask-user.js';
 import { UpdateTopicTool } from '../tools/topicTool.js';
@@ -4124,6 +4125,11 @@ export class Config implements McpContext, AgentLoopContext {
         new ReadBackgroundOutputTool(this, this.messageBus),
       ),
     );
+    if (process.env['ENABLE_WEB_SEARCH'] !== 'false') {
+      maybeRegister(QwenWebSearchTool, () =>
+        registry.registerTool(new QwenWebSearchTool(this, this.messageBus)),
+      );
+    }
     maybeRegister(WebSearchTool, () =>
       registry.registerTool(new WebSearchTool(this, this.messageBus)),
     );

@@ -98,6 +98,19 @@ describe('PromptProvider', () => {
     vi.unstubAllEnvs();
   });
 
+  it('directs network and empty-result failures to the available DashScope tool', () => {
+    const names = vi.mocked(mockConfig.toolRegistry.getAllToolNames);
+    const provider = new PromptProvider();
+    names.mockReturnValue(['google_web_search', 'web_search']);
+    expect(provider.getCoreSystemPrompt(mockConfig)).toContain(
+      'use `web_search` directly',
+    );
+    names.mockReturnValue(['google_web_search']);
+    expect(provider.getCoreSystemPrompt(mockConfig)).not.toContain(
+      'use `web_search` directly',
+    );
+  });
+
   it('should handle multiple context filenames in the system prompt', () => {
     vi.mocked(getAllGeminiMdFilenames).mockReturnValue([
       DEFAULT_CONTEXT_FILENAME,

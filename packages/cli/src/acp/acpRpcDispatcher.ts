@@ -16,6 +16,9 @@ import {
   PROVIDER_PRESETS,
   type ProviderAccount,
   readAccounts,
+  SEARCH_PROVIDERS,
+  listSearchKeys,
+  updateSearchKey,
   saveAccount,
   deleteAccount,
   selectAccount,
@@ -144,6 +147,10 @@ export class GeminiAgent {
         },
         _meta: {
           'gxde-ai-core': {
+            searchKeys: {
+              list: 'gxde-ai-core/search/keys/list',
+              update: 'gxde-ai-core/search/keys/update',
+            },
             providerAccounts: {
               methods: [
                 'gxde-ai-core/auth/providers/list',
@@ -212,6 +219,20 @@ export class GeminiAgent {
     params: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     switch (method) {
+      case 'gxde-ai-core/search/keys/list':
+        return listSearchKeys();
+      case 'gxde-ai-core/search/keys/update': {
+        const parsed = z
+          .object({
+            provider: z.enum(SEARCH_PROVIDERS),
+            key: z.string().trim().min(1).nullable(),
+          })
+          .safeParse(params);
+        if (!parsed.success)
+          throw new acp.RequestError(-32602, 'Invalid search provider or key');
+        await updateSearchKey(parsed.data.provider, parsed.data.key);
+        return { saved: parsed.data.key !== null };
+      }
       case 'gxde-ai-core/auth/providers/list':
         return this.listProviderAccounts();
       case 'gxde-ai-core/auth/providers/current':

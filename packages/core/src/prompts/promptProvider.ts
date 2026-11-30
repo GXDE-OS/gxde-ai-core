@@ -22,6 +22,7 @@ import {
 import { CodebaseInvestigatorAgent } from '../agents/codebase-investigator.js';
 import { isGitRepository } from '../utils/gitUtils.js';
 import {
+  QWEN_WEB_SEARCH_TOOL_NAME,
   WRITE_TODOS_TOOL_NAME,
   READ_FILE_TOOL_NAME,
   ENTER_PLAN_MODE_TOOL_NAME,
@@ -262,6 +263,10 @@ export class PromptProvider {
         options: snippets.SystemPromptOptions,
       ) => string;
       basePrompt = getCoreSystemPrompt(options);
+      if (enabledToolNames.has(QWEN_WEB_SEARCH_TOOL_NAME)) {
+        basePrompt +=
+          '\n\nWhen the user cannot access Google Search (especially due to network restrictions), use `web_search` directly. If `google_web_search` fails or returns no usable sources, switch to `web_search` instead of retrying different queries on Google. Respect cancellations and provider-specific requests. Cite only sources supporting the answer.';
+      }
     }
 
     // --- Finalization (Shell) ---

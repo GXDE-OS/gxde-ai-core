@@ -55,3 +55,4 @@ export { getErrorStatus, ModelNotFoundError } from './src/utils/httpErrors.js';
 export * from './src/providers/types.js';
 export * from './src/providers/presets.js';
 export * from './src/providers/accounts.js';
+export * from './src/providers/search-keys.js';

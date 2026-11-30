@@ -248,7 +248,10 @@ import {
   MCP_TOOL_PREFIX,
 } from './mcp-tool.js';
 
+export const QWEN_WEB_SEARCH_TOOL_NAME = 'web_search';
+
 export const ALL_BUILTIN_TOOL_NAMES = [
+  QWEN_WEB_SEARCH_TOOL_NAME,
   GLOB_TOOL_NAME,
   WRITE_TODOS_TOOL_NAME,
   WRITE_FILE_TOOL_NAME,
@@ -285,6 +288,7 @@ export const ALL_BUILTIN_TOOL_NAMES = [
  * filtered by what tools are actually enabled in the current configuration.
  */
 export const PLAN_MODE_TOOLS = [
+  QWEN_WEB_SEARCH_TOOL_NAME,
   GLOB_TOOL_NAME,
   GREP_TOOL_NAME,
   READ_FILE_TOOL_NAME,
