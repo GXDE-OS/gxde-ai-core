@@ -31,13 +31,35 @@ interface ToolCall {
   arguments: string;
 }
 
+const openAIContentSchema = z.union([
+  z.string(),
+  z
+    .array(
+      z.union([
+        z.string(),
+        z.object({ type: z.string(), text: z.string().optional() }),
+      ]),
+    )
+    .transform((parts) =>
+      parts
+        .map((part) => {
+          if (typeof part === 'string') {return part;}
+
+          return part.type === 'text' || part.type === 'output_text'
+            ? part.text
+            : '';
+        })
+        .join(''),
+    ),
+]);
+
 const openAIChunkSchema = z.object({
   choices: z
     .array(
       z.object({
         delta: z
           .object({
-            content: z.string().nullish(),
+            content: openAIContentSchema.nullish(),
             reasoning_content: z.string().nullish(),
             reasoning: z.string().nullish(),
             tool_calls: z

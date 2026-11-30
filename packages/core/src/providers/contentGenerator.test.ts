@@ -473,6 +473,40 @@ describe('provider protocol adapter', () => {
     expect(result).toEqual(['你好\nworld']);
   });
 
+  it('joins text from array and string content deltas in order', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        sse([
+          { choices: [{ delta: { content: [] } }] },
+          {
+            choices: [
+              {
+                delta: {
+                  content: [
+                    { type: 'text', text: '你' },
+                    { type: 'image_url', image_url: { url: 'example' } },
+                    '好',
+                    { type: 'output_text', text: '呀' },
+                  ],
+                },
+              },
+            ],
+          },
+          { choices: [{ delta: { content: '！' }, finish_reason: 'stop' }] },
+          '[DONE]',
+        ]),
+      ),
+    );
+    const result = await new ProviderContentGenerator(
+      account,
+      'key',
+      () => 'chat',
+    ).generateContent({ model: 'chat', contents: 'hi' });
+    expect(result.text).toBe('你好呀！');
+    expect(result.candidates?.[0]?.finishReason).toBe(FinishReason.STOP);
+  });
+
   it('emits the stop reason after streamed text', async () => {
     vi.stubGlobal(
       'fetch',
