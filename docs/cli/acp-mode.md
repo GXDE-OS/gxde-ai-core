@@ -186,3 +186,33 @@ This will write a JSON log file containing detailed information about all the
 events happening within the agent, including ACP requests and responses. The
 integration test `integration-tests/acp-telemetry.test.ts` provides a working
 example of how to set this up.
+
+## Usage and cost statistics
+
+All provider protocols feed a session usage ledger. Query it with
+`gxde-ai-core/session/billing`, passing `{ "sessionId": "..." }`. The response
+contains `requestCount`, `unpricedRequests`, aggregate `tokens` (`input`,
+`output`, `cachedRead`, `cachedWrite`), and `totals` grouped by currency. Each
+currency total separates `reported` and `estimated` amounts.
+
+Every `usage_update` also carries `_meta["gxde-ai-core/billing"]`, which
+contains that snapshot plus the newly recorded `request`. Its stable `id`,
+account, model, tokens, and optional `charge` let clients persist and
+deduplicate charges independently of transcript edits, retries, and replacement
+ACP sessions. A charge's `source` is `reported` or `estimated`. Unpriced
+requests retain token statistics. Currencies are never converted or combined
+into one amount. The legacy request-cost metadata remains available.
+
+Reported provider charges take precedence. Otherwise, model metadata can supply
+a `pricing` object with `currency`, `input`, `output`, and optional `cachedRead`
+and `cachedWrite` rates per million tokens. Unspecified cache rates use the
+input rate. Official DeepSeek endpoints have built-in Flash/Pro estimates,
+including cache reads and Beijing peak/off-peak periods. These rates were
+reviewed on 2026-11-30, with 2026–2027 holiday schedules. Later years use the
+weekday schedule until their holidays are added. Pricing is maintained in
+`packages/core/src/billing/pricing.ts`.
+[DeepSeek pricing](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/).
+
+The query returns the current ACP session's in-memory ledger. Clients retain
+request records to preserve totals across process restarts. Older histories
+without token and charge records cannot reconstruct past charges.

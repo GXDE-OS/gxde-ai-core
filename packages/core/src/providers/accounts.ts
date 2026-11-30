@@ -42,6 +42,15 @@ const accountSchema = z
           .object({
             id: z.string().trim().min(1),
             contextWindowSize: z.number().int().positive().optional(),
+            pricing: z
+              .object({
+                currency: z.string().regex(/^[A-Z]{3}$/),
+                input: z.number().finite().nonnegative(),
+                output: z.number().finite().nonnegative(),
+                cachedRead: z.number().finite().nonnegative().optional(),
+                cachedWrite: z.number().finite().nonnegative().optional(),
+              })
+              .optional(),
           })
           .passthrough(),
       )

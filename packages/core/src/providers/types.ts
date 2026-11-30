@@ -4,11 +4,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import type { ModelPricing } from '../billing/usage.js';
+
 export type ProviderProtocol = 'openai' | 'anthropic' | 'gemini';
 
 export interface ProviderModel {
   id: string;
   contextWindowSize?: number;
+  pricing?: ModelPricing;
   enableThinking?: boolean;
   thinkingMandatory?: boolean;
   reasoning?: {

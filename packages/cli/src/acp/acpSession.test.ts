@@ -396,7 +396,17 @@ describe('Session', () => {
       sessionId: 'session-1',
       update: {
         sessionUpdate: 'usage_update',
-        _meta: { 'gxde-ai-core/requestCost': { amount: 0, currency: 'USD' } },
+        _meta: expect.objectContaining({
+          'gxde-ai-core/requestCost': { amount: 0, currency: 'USD' },
+          'gxde-ai-core/billing': expect.objectContaining({
+            requestCount: 1,
+            totals: [{ amount: 0, currency: 'USD', reported: 0, estimated: 0 }],
+            request: expect.objectContaining({
+              model: 'gemini-pro',
+              charge: { amount: 0, currency: 'USD', source: 'reported' },
+            }),
+          }),
+        }),
         used: 165,
         size: 96000,
       },

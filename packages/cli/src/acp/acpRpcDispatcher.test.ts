@@ -184,6 +184,7 @@ describe('GeminiAgent - RPC Dispatcher', () => {
           ],
         },
         sessions: {
+          billing: 'gxde-ai-core/session/billing',
           setProvider: 'gxde-ai-core/session/setProvider',
           setModel: 'gxde-ai-core/session/setModel',
           setReasoningEffort: 'gxde-ai-core/session/setReasoningEffort',
@@ -559,6 +560,34 @@ describe('GeminiAgent - RPC Dispatcher', () => {
         }),
       ).rejects.toThrow('Account API key is missing');
       expect(mockSession.setProvider).not.toHaveBeenCalled();
+    });
+
+    it('queries the session billing ledger through the common extension', async () => {
+      const snapshot = {
+        requestCount: 2,
+        unpricedRequests: 0,
+        totals: [{ currency: 'CNY', amount: 0.01 }],
+      };
+      const getSession = vi
+        .fn()
+        .mockReturnValue({ getBilling: () => snapshot });
+      (
+        agent as unknown as { sessionManager: { getSession: Mock } }
+      ).sessionManager = { getSession };
+      expect(
+        await agent.extMethod('gxde-ai-core/session/billing', {
+          sessionId: 'session-1',
+        }),
+      ).toEqual(snapshot);
+      await expect(
+        agent.extMethod('gxde-ai-core/session/billing', {}),
+      ).rejects.toThrow('Invalid session ID');
+      getSession.mockReturnValue(undefined);
+      await expect(
+        agent.extMethod('gxde-ai-core/session/billing', {
+          sessionId: 'missing',
+        }),
+      ).rejects.toThrow('Session not found');
     });
 
     it('switches the model for one session', async () => {

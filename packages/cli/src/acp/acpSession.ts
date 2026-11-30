@@ -6,6 +6,7 @@
  */
 
 import {
+  UsageLedger,
   type ApprovalMode,
   type ConversationRecord,
   type ThoughtSummary,
@@ -81,6 +82,12 @@ function thoughtChunk(thought: ThoughtSummary): string {
 }
 
 export class Session {
+  private readonly billing = new UsageLedger();
+
+  getBilling() {
+    return this.billing.snapshot();
+  }
+
   private pendingPrompt: AbortController | null = null;
   private commandHandler = new CommandHandler();
   private callIdCounter = 0;
@@ -512,6 +519,9 @@ export class Session {
 
       const toolCallRequests: ToolCallRequestInfo[] = [];
       let stopReason: acp.StopReason = 'end_turn';
+      const requestStartedAt = new Date();
+      const requestAccount =
+        this.context.config.getContentGeneratorConfig()?.providerAccount;
       let turnModelId = this.context.config.getModel();
       let turnInputTokens = 0;
       let turnOutputTokens = 0;
@@ -560,6 +570,17 @@ export class Session {
             case GeminiEventType.Finished: {
               const usage = event.value.usageMetadata;
               if (usage) {
+                const billingRequest = this.billing.record(
+                  randomUUID(),
+                  turnModelId,
+                  usage,
+                  requestAccount,
+                  requestStartedAt,
+                );
+                const billing = {
+                  request: billingRequest,
+                  ...this.billing.snapshot(),
+                };
                 turnInputTokens = usage.promptTokenCount ?? turnInputTokens;
                 turnOutputTokens =
                   usage.candidatesTokenCount ?? turnOutputTokens;
@@ -570,13 +591,12 @@ export class Session {
 
                 await this.sendUpdate({
                   sessionUpdate: 'usage_update',
-                  ...(usage.requestCost
-                    ? {
-                        _meta: {
-                          'gxde-ai-core/requestCost': usage.requestCost,
-                        },
-                      }
-                    : {}),
+                  _meta: {
+                    ...(usage.requestCost
+                      ? { 'gxde-ai-core/requestCost': usage.requestCost }
+                      : {}),
+                    'gxde-ai-core/billing': billing,
+                  },
                   used: turnInputTokens + turnOutputTokens,
                   size: tokenLimit(
                     turnModelId || this.context.config.getModel(),

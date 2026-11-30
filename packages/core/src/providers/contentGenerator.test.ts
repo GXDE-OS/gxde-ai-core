@@ -38,6 +38,81 @@ function sse(events: unknown[]) {
 
 afterEach(() => vi.unstubAllGlobals());
 describe('provider protocol adapter', () => {
+  it('normalizes cache usage for the unified billing ledger', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        sse([
+          { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] },
+          {
+            choices: [],
+            usage: {
+              prompt_tokens: 1000,
+              prompt_cache_hit_tokens: 800,
+              completion_tokens: 100,
+            },
+          },
+          '[DONE]',
+        ]),
+      ),
+    );
+    const generator = new ProviderContentGenerator(
+      account,
+      'private-key',
+      () => account.model,
+    );
+    const result = await generator.generateContent({
+      model: account.model,
+      contents: 'hi',
+    });
+    expect(result.usageMetadata).toMatchObject({
+      promptTokenCount: 1000,
+      cachedContentTokenCount: 800,
+      candidatesTokenCount: 100,
+    });
+  });
+
+  it('normalizes Anthropic cache reads and writes without losing total input usage', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        sse([
+          {
+            type: 'message_start',
+            message: {
+              usage: {
+                input_tokens: 200,
+                cache_read_input_tokens: 700,
+                cache_creation_input_tokens: 100,
+              },
+            },
+          },
+          { type: 'content_block_delta', delta: { text: 'ok' } },
+          {
+            type: 'message_delta',
+            delta: { stop_reason: 'end_turn' },
+            usage: { output_tokens: 50 },
+          },
+        ]),
+      ),
+    );
+    const generator = new ProviderContentGenerator(
+      { ...account, protocol: 'anthropic' },
+      'private-key',
+      () => account.model,
+    );
+    const result = await generator.generateContent({
+      model: account.model,
+      contents: 'hi',
+    });
+    expect(result.usageMetadata).toMatchObject({
+      promptTokenCount: 1000,
+      cachedContentTokenCount: 700,
+      cacheWriteTokenCount: 100,
+      candidatesTokenCount: 50,
+    });
+  });
+
   it('accepts null id and function fields on streamed tool call deltas', async () => {
     vi.stubGlobal(
       'fetch',

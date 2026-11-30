@@ -162,6 +162,7 @@ export class GeminiAgent {
               ],
             },
             sessions: {
+              billing: 'gxde-ai-core/session/billing',
               setProvider: 'gxde-ai-core/session/setProvider',
               setModel: 'gxde-ai-core/session/setModel',
               setReasoningEffort: 'gxde-ai-core/session/setReasoningEffort',
@@ -245,6 +246,15 @@ export class GeminiAgent {
         return this.activateProviderAccount(params);
       case 'gxde-ai-core/auth/providers/models':
         return this.providerAccountModels(params);
+      case 'gxde-ai-core/session/billing': {
+        const { sessionId } = params;
+        if (typeof sessionId !== 'string')
+          throw new acp.RequestError(-32602, 'Invalid session ID');
+        const session = this.sessionManager.getSession(sessionId);
+        if (!session)
+          throw new acp.RequestError(-32000, `Session not found: ${sessionId}`);
+        return session.getBilling();
+      }
       case 'gxde-ai-core/session/setProvider':
         return this.setSessionProvider(params);
       case 'gxde-ai-core/session/setReasoningEffort': {

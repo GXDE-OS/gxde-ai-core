@@ -93,6 +93,10 @@ const openAIChunkSchema = z.object({
       cost: z.unknown().optional(),
       currency: z.unknown().optional(),
       prompt_tokens: z.number().optional(),
+      prompt_cache_hit_tokens: z.number().optional(),
+      prompt_tokens_details: z
+        .object({ cached_tokens: z.number().optional() })
+        .optional(),
       completion_tokens: z.number().optional(),
     })
     .nullish(),
@@ -119,10 +123,23 @@ const anthropicEventSchema = z.object({
     .optional(),
   message: z
     .object({
-      usage: z.object({ input_tokens: z.number().optional() }).optional(),
+      usage: z
+        .object({
+          input_tokens: z.number().optional(),
+          cache_read_input_tokens: z.number().optional(),
+          cache_creation_input_tokens: z.number().optional(),
+        })
+        .optional(),
     })
     .optional(),
-  usage: z.object({ output_tokens: z.number().optional() }).optional(),
+  usage: z
+    .object({
+      input_tokens: z.number().optional(),
+      output_tokens: z.number().optional(),
+      cache_read_input_tokens: z.number().optional(),
+      cache_creation_input_tokens: z.number().optional(),
+    })
+    .optional(),
   error: z.unknown().optional(),
 });
 
@@ -751,6 +768,9 @@ export class ProviderContentGenerator implements ContentGenerator {
     let requestCost: { amount: number; currency: string } | undefined;
     let inputTokens = 0;
     let outputTokens = 0;
+    let cachedTokens = 0;
+    let cacheWriteTokens = 0;
+    let uncachedTokens = 0;
     let reasoning = '';
     const thinkTags = new ThinkTagSplitter();
     for await (const data of readSSE(body)) {
@@ -765,13 +785,17 @@ export class ProviderContentGenerator implements ContentGenerator {
           throw streamError(event.error);
         }
 
-        if (event.message?.usage) {
-          inputTokens = event.message.usage.input_tokens ?? 0;
+        const usage = event.usage ?? event.message?.usage;
+        if (usage) {
+          uncachedTokens = usage.input_tokens ?? uncachedTokens;
+          cachedTokens = usage.cache_read_input_tokens ?? cachedTokens;
+          cacheWriteTokens =
+            usage.cache_creation_input_tokens ?? cacheWriteTokens;
+          inputTokens = uncachedTokens + cachedTokens + cacheWriteTokens;
         }
 
-        if (event.usage) {
-          outputTokens = event.usage.output_tokens ?? outputTokens;
-        }
+        if (event.usage)
+          {outputTokens = event.usage.output_tokens ?? outputTokens;}
 
         if (event.content_block?.type === 'tool_use') {
           const call = {
@@ -867,6 +891,10 @@ export class ProviderContentGenerator implements ContentGenerator {
             requestCost = { amount: cost, currency };
           }
 
+          cachedTokens =
+            chunk.usage.prompt_cache_hit_tokens ??
+            chunk.usage.prompt_tokens_details?.cached_tokens ??
+            cachedTokens;
           inputTokens = chunk.usage.prompt_tokens ?? inputTokens;
           outputTokens = chunk.usage.completion_tokens ?? outputTokens;
         }
@@ -918,6 +946,8 @@ export class ProviderContentGenerator implements ContentGenerator {
     const final = response(parts, finish);
     final.usageMetadata = {
       ...(requestCost ? { requestCost } : {}),
+      cachedContentTokenCount: cachedTokens,
+      ...(cacheWriteTokens ? { cacheWriteTokenCount: cacheWriteTokens } : {}),
       promptTokenCount: inputTokens,
       candidatesTokenCount: outputTokens,
       totalTokenCount: inputTokens + outputTokens,

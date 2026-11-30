@@ -5,3 +5,5 @@
  */
 
 export * from './billing.js';
+
+export * from './usage.js';
