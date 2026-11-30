@@ -1,3 +1,11 @@
+gxde-ai-core (1.0.1-beta1) unstable; urgency=medium
+
+  * 修复无法使用Mistral API的问题
+  * 从DSH和QWen Code移植更多搜索工具
+  * ACP现在支持模型向用户提问
+
+ -- CharOfString <root@charofstring.cc>  Mon, 30 Nov 2026 07:12:13 -0600
+
 gxde-ai-core (1.0.0-beta5) unstable; urgency=medium
 
   * 版本收尾：包含 gxde-ai-core/auth/providers/models 模型列表接口与
