@@ -232,10 +232,7 @@ function main() {
   chmodSync(join(binDir, 'gxde-ai-core'), 0o755);
   symlinkSync('gxde-ai-core', join(binDir, 'hachimi'));
 
-  const licensePath = join(root, 'LICENSE');
-  if (existsSync(licensePath)) {
-    cpSync(licensePath, join(docDir, 'copyright'));
-  }
+  cpSync(join(root, 'debian', 'copyright'), join(docDir, 'copyright'));
   const noticePath = join(root, 'NOTICE');
   if (existsSync(noticePath)) {
     cpSync(noticePath, join(docDir, 'NOTICE'));
