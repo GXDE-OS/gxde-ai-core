@@ -348,6 +348,18 @@ describe('Session', () => {
         },
       };
     }
+    mockConfig.getContentGeneratorConfig.mockReturnValue({
+      authType: AuthType.PROVIDER_ACCOUNT,
+      providerAccount: {
+        id: 'test',
+        name: 'Custom',
+        providerId: 'custom',
+        protocol: 'openai',
+        baseUrl: 'https://example.com/v1',
+        model: 'gemini-pro',
+        models: [{ id: 'gemini-pro', contextWindowSize: 96000 }],
+      },
+    });
     mockSendMessageStream.mockReturnValue(mockStreamWithUsage());
 
     const result = await session.prompt({
@@ -384,7 +396,7 @@ describe('Session', () => {
       update: {
         sessionUpdate: 'usage_update',
         used: 165,
-        size: expect.any(Number),
+        size: 96000,
       },
     });
   });

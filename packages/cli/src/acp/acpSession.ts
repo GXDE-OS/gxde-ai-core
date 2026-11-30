@@ -44,6 +44,7 @@ import {
   tokenLimit,
   AuthType,
   type ProviderAccount,
+  type ReasoningEffort,
   getChatEnvironmentContext,
 } from '@google/gemini-cli-core';
 import * as acp from '@agentclientprotocol/sdk';
@@ -262,6 +263,12 @@ export class Session {
       sessionUpdate: 'available_commands_update',
       availableCommands,
     });
+  }
+
+  setReasoningEffort(effort: ReasoningEffort | null): void {
+    this.context.config.setReasoningEffort(
+      effort ?? this.settings.merged.model?.reasoningEffort,
+    );
   }
 
   setModel(modelId: acp.ModelId): acp.SetSessionModelResponse {
@@ -566,6 +573,8 @@ export class Session {
                   used: turnInputTokens + turnOutputTokens,
                   size: tokenLimit(
                     turnModelId || this.context.config.getModel(),
+                    this.context.config.getContentGeneratorConfig()
+                      ?.providerAccount,
                   ),
                 });
               }

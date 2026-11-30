@@ -11,6 +11,7 @@ import {
   AuthType,
   getActiveAccount,
   getVersion,
+  isReasoningEffort,
   loadAccountKey,
   PROVIDER_PRESETS,
   type ProviderAccount,
@@ -150,6 +151,7 @@ export class GeminiAgent {
             sessions: {
               setProvider: 'gxde-ai-core/session/setProvider',
               setModel: 'gxde-ai-core/session/setModel',
+              setReasoningEffort: 'gxde-ai-core/session/setReasoningEffort',
             },
           },
         },
@@ -216,6 +218,24 @@ export class GeminiAgent {
         return this.activateProviderAccount(params);
       case 'gxde-ai-core/session/setProvider':
         return this.setSessionProvider(params);
+      case 'gxde-ai-core/session/setReasoningEffort': {
+        const { sessionId, effort } = params;
+        if (
+          typeof sessionId !== 'string' ||
+          (effort !== null && !isReasoningEffort(effort))
+        ) {
+          throw new acp.RequestError(
+            -32602,
+            'Invalid session reasoning effort request',
+          );
+        }
+        const session = this.sessionManager.getSession(sessionId);
+        if (!session) {
+          throw new acp.RequestError(-32000, `Session not found: ${sessionId}`);
+        }
+        session.setReasoningEffort(effort);
+        return { sessionId, effort };
+      }
       case 'gxde-ai-core/session/setModel':
         return this.setSessionModel(params);
       default:

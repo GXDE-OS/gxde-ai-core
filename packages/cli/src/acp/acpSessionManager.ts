@@ -389,7 +389,16 @@ export class AcpSessionManager {
       mcpServers: mergedMcpServers,
     };
 
-    const config = await loadCliConfig(settings, sessionId, this.argv, { cwd });
+    const extension = this.clientCapabilities?._meta?.['gxde-ai-core'];
+    const supportsQuestions =
+      extension &&
+      typeof extension === 'object' &&
+      'askUser' in extension &&
+      extension.askUser === true;
+    const config = await loadCliConfig(settings, sessionId, this.argv, {
+      cwd,
+      ...(supportsQuestions ? { acpAskUser: true } : {}),
+    });
 
     createPolicyUpdater(
       config.getPolicyEngine(),

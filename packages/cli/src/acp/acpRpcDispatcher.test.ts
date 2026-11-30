@@ -181,6 +181,7 @@ describe('GeminiAgent - RPC Dispatcher', () => {
         sessions: {
           setProvider: 'gxde-ai-core/session/setProvider',
           setModel: 'gxde-ai-core/session/setModel',
+          setReasoningEffort: 'gxde-ai-core/session/setReasoningEffort',
         },
       },
     });
