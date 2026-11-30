@@ -108,6 +108,45 @@ export function getProviderModelEfforts(
   return (model?.reasoning?.efforts ?? []).filter(isReasoningEffort);
 }
 
+// Keep unknown OpenAI-compatible gateways usable when they reject optional fields.
+function nativeEfforts(
+  model: ProviderModel,
+  protocol: ProviderAccount['protocol'],
+): ReasoningEffort[] {
+  const declared = getProviderModelEfforts(model);
+  if (declared.length) return declared;
+  if (model.reasoning?.toggleOnly || model.enableThinking === false) return [];
+  const standard: ReasoningEffort[] = ['low', 'medium', 'high'];
+  if (
+    protocol === 'openai' &&
+    /^(?:o[134]|gpt-5)(?:-|$|\.)/i.test(model.id) &&
+    !/chat|pro/.test(model.id)
+  )
+    return standard;
+  if (protocol === 'anthropic') {
+    if (/^claude-(?:sonnet-4-6|opus-4-5)\b/.test(model.id)) return standard;
+    if (/^claude-opus-4-6\b/.test(model.id)) return [...standard, 'max'];
+    if (
+      /^claude-(?:opus-4-[78]|(?:opus|sonnet|fable|mythos)-5|haiku-5-5)\b/.test(
+        model.id,
+      )
+    )
+      return [...REASONING_EFFORT_TIERS];
+  }
+  return [];
+}
+
+export function effortInstruction(effort: ReasoningEffort): string {
+  const guidance: Record<ReasoningEffort, string> = {
+    low: 'Use a quick, direct approach.',
+    medium: 'Work through the main steps and check the result.',
+    high: 'Examine assumptions and verify the result carefully.',
+    xhigh: 'Compare plausible approaches and test important edge cases.',
+    max: 'Thoroughly evaluate alternatives, edge cases and evidence before answering.',
+  };
+  return 'Requested reasoning effort: ' + effort + '. ' + guidance[effort];
+}
+
 /**
  * The `reasoning_effort` value for an OpenAI-compatible provider request: the
  * user's tier clamped to the model's declared tiers, else the preset default.
@@ -115,8 +154,9 @@ export function getProviderModelEfforts(
 export function getProviderReasoningEffort(
   model: ProviderModel,
   requested: ReasoningEffort | undefined,
+  protocol: ProviderAccount['protocol'] = 'openai',
 ): string | undefined {
-  const efforts = getProviderModelEfforts(model);
+  const efforts = nativeEfforts(model, protocol);
   if (requested && efforts.length > 0) {
     return clampReasoningEffort(requested, efforts);
   }
@@ -200,9 +240,9 @@ export function getSupportedReasoningEfforts(
   const model = config.getModel();
   const account = config.getContentGeneratorConfig()?.providerAccount;
   if (account && account.protocol !== 'gemini') {
-    return account.protocol === 'openai'
-      ? getProviderModelEfforts(findProviderModel(account, model))
-      : [];
+    const selected = findProviderModel(account, model);
+    const efforts = selected ? nativeEfforts(selected, account.protocol) : [];
+    return efforts.length ? efforts : [...REASONING_EFFORT_TIERS];
   }
   // Resolve aliases such as `auto-gemini-3` the way GeminiChat does; routing
   // may still pick another model, whose request is clamped on its own.
@@ -217,5 +257,9 @@ export function getSupportedReasoningEfforts(
   const { generateContentConfig } = config.modelConfigService.getResolvedConfig(
     { model: geminiModel, isChatModel: true },
   );
-  return getGeminiEfforts(geminiModel, generateContentConfig.thinkingConfig);
+  const efforts = getGeminiEfforts(
+    geminiModel,
+    generateContentConfig.thinkingConfig,
+  );
+  return efforts.length ? efforts : [...REASONING_EFFORT_TIERS];
 }

@@ -19,6 +19,7 @@ import type { ContentGenerator } from '../core/contentGenerator.js';
 import { PROVIDER_REASONING_PREFIX, type ProviderAccount } from './types.js';
 import {
   getProviderReasoningEffort,
+  effortInstruction,
   type ReasoningEffort,
 } from '../core/reasoningEffort.js';
 import { isContextWindowExceededError } from '../utils/errors.js';
@@ -44,7 +45,9 @@ const openAIContentSchema = z.union([
     .transform((parts) =>
       parts
         .map((part) => {
-          if (typeof part === 'string') {return part;}
+          if (typeof part === 'string') {
+            return part;
+          }
 
           return part.type === 'text' || part.type === 'output_text'
             ? part.text
@@ -87,6 +90,8 @@ const openAIChunkSchema = z.object({
     .optional(),
   usage: z
     .object({
+      cost: z.unknown().optional(),
+      currency: z.unknown().optional(),
       prompt_tokens: z.number().optional(),
       completion_tokens: z.number().optional(),
     })
@@ -575,6 +580,24 @@ export class ProviderContentGenerator implements ContentGenerator {
       );
     }
 
+    const requested = this.currentEffort();
+    const effort = getProviderReasoningEffort(
+      model,
+      requested,
+      this.account.protocol,
+    );
+    if (requested && !effort) {
+      request = {
+        ...request,
+        config: {
+          ...request.config,
+          systemInstruction: [systemText(request), effortInstruction(requested)]
+            .filter(Boolean)
+            .join('\n\n'),
+        },
+      };
+    }
+
     const declarations =
       request.config?.tools?.flatMap((tool) =>
         'functionDeclarations' in tool ? (tool.functionDeclarations ?? []) : [],
@@ -617,6 +640,7 @@ export class ProviderContentGenerator implements ContentGenerator {
       ...(anthropic
         ? {
             system: systemText(request),
+            ...(effort ? { output_config: { effort } } : {}),
             max_tokens: request.config?.maxOutputTokens ?? 8192,
           }
         : {
@@ -629,7 +653,7 @@ export class ProviderContentGenerator implements ContentGenerator {
 
     if (!anthropic) {
       const reasoning = model.reasoning;
-      const effort = getProviderReasoningEffort(model, this.currentEffort());
+
       if (effort) {
         body['reasoning_effort'] = effort;
       }
@@ -647,22 +671,51 @@ export class ProviderContentGenerator implements ContentGenerator {
       }
     }
 
+    const openRouter =
+      !anthropic &&
+      new URL(this.account.baseUrl).origin === 'https://openrouter.ai';
+    if (openRouter) {
+      body['usage'] = { include: true };
+    }
+
     const base = this.account.baseUrl.replace(/\/$/, '');
     const url = anthropic
       ? `${base}${base.endsWith('/v1') ? '' : '/v1'}/messages`
       : `${base}/chat/completions`;
-    const result = await fetch(url, {
-      method: 'POST',
-      redirect: 'error',
-      signal: request.config?.abortSignal,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(anthropic
-          ? { 'x-api-key': this.apiKey, 'anthropic-version': '2023-06-01' }
-          : { Authorization: `Bearer ${this.apiKey}` }),
-      },
-      body: JSON.stringify(body),
-    });
+    const send = () =>
+      fetch(url, {
+        method: 'POST',
+        redirect: 'error',
+        signal: request.config?.abortSignal,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(anthropic
+            ? { 'x-api-key': this.apiKey, 'anthropic-version': '2023-06-01' }
+            : { Authorization: `Bearer ${this.apiKey}` }),
+        },
+        body: JSON.stringify(body),
+      });
+
+    // Custom OpenAI-compatible accounts often omit capabilities from their model list.
+    // Probe only on explicit selection. Keep the effort hint for gateways that ignore it.
+    const probeEffort =
+      requested &&
+      !effort &&
+      !anthropic &&
+      !model.reasoning &&
+      model.enableThinking !== false;
+    if (probeEffort) {
+      body['reasoning_effort'] = requested;
+    }
+
+    let result = await send();
+    if (probeEffort && (result.status === 400 || result.status === 422)) {
+      const rejection = await result.clone().text();
+      if (/reasoning[_ ]effort/i.test(rejection)) {
+        delete body['reasoning_effort'];
+        result = await send();
+      }
+    }
 
     if (!result.ok) {
       const text = await result.text().catch(() => '');
@@ -684,16 +737,18 @@ export class ProviderContentGenerator implements ContentGenerator {
       throw new Error('Provider returned an empty response stream.');
     }
 
-    return this.parseStream(result.body, anthropic);
+    return this.parseStream(result.body, anthropic, openRouter);
   }
 
   private async *parseStream(
     body: ReadableStream<Uint8Array>,
     anthropic: boolean,
+    openRouter: boolean,
   ): AsyncGenerator<GenerateContentResponse> {
     const calls: ToolCall[] = [];
     const open = new Map<number, ToolCall>();
     let finish: FinishReason | undefined;
+    let requestCost: { amount: number; currency: string } | undefined;
     let inputTokens = 0;
     let outputTokens = 0;
     let reasoning = '';
@@ -800,6 +855,18 @@ export class ProviderContentGenerator implements ContentGenerator {
         }
 
         if (chunk.usage) {
+          const { cost, currency = openRouter ? 'USD' : undefined } =
+            chunk.usage;
+          if (
+            typeof cost === 'number' &&
+            Number.isFinite(cost) &&
+            cost >= 0 &&
+            typeof currency === 'string' &&
+            /^[A-Z]{3}$/.test(currency)
+          ) {
+            requestCost = { amount: cost, currency };
+          }
+
           inputTokens = chunk.usage.prompt_tokens ?? inputTokens;
           outputTokens = chunk.usage.completion_tokens ?? outputTokens;
         }
@@ -850,6 +917,7 @@ export class ProviderContentGenerator implements ContentGenerator {
 
     const final = response(parts, finish);
     final.usageMetadata = {
+      ...(requestCost ? { requestCost } : {}),
       promptTokenCount: inputTokens,
       candidatesTokenCount: outputTokens,
       totalTokenCount: inputTokens + outputTokens,

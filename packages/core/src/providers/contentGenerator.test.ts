@@ -123,7 +123,15 @@ describe('provider protocol adapter', () => {
             },
           ],
         },
-        { choices: [], usage: { prompt_tokens: 10, completion_tokens: 4 } },
+        {
+          choices: [],
+          usage: {
+            prompt_tokens: 10,
+            completion_tokens: 4,
+            cost: 0.0012,
+            currency: 'CNY',
+          },
+        },
         '[DONE]',
       ]),
     );
@@ -159,6 +167,9 @@ describe('provider protocol adapter', () => {
     });
 
     expect(result.usageMetadata?.totalTokenCount).toBe(14);
+    expect(result.usageMetadata).toMatchObject({
+      requestCost: { amount: 0.0012, currency: 'CNY' },
+    });
     const history = [
       {
         role: 'model',
@@ -573,12 +584,73 @@ describe('provider protocol adapter', () => {
     model = 'plain';
     await send();
 
+    expect(sent.at(-1)?.['messages']).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          role: 'system',
+          content: expect.stringContaining('Requested reasoning effort: xhigh'),
+        }),
+      ]),
+    );
     expect(sent.map((body) => body['reasoning_effort'])).toEqual([
       'high',
       'high',
       'max',
-      undefined,
+      'xhigh',
     ]);
+  });
+
+  it('retries a custom gateway that rejects the native effort field', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response('Unsupported field reasoning_effort', { status: 400 }),
+      )
+      .mockResolvedValueOnce(
+        sse([
+          { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] },
+          '[DONE]',
+        ]),
+      );
+    vi.stubGlobal('fetch', fetcher);
+    const generator = new ProviderContentGenerator(
+      account,
+      'key',
+      () => 'chat',
+      () => 'high',
+    );
+    await generator.generateContent({ model: 'chat', contents: 'hello' });
+    const bodies = fetcher.mock.calls.map(([, init]) =>
+      JSON.parse(String(init?.body)),
+    );
+    expect(bodies[0]).toHaveProperty('reasoning_effort', 'high');
+    expect(bodies[1]).not.toHaveProperty('reasoning_effort');
+    expect(bodies[1].messages[0].content).toContain(
+      'Requested reasoning effort: high',
+    );
+  });
+
+  it('sends Claude effort through the Messages API', async () => {
+    const fetcher = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        sse([
+          { type: 'message_delta', delta: { stop_reason: 'end_turn' } },
+          { type: 'message_stop' },
+        ]),
+      );
+    vi.stubGlobal('fetch', fetcher);
+    const model = 'claude-sonnet-4-6';
+    const generator = new ProviderContentGenerator(
+      { ...account, protocol: 'anthropic', model, models: [{ id: model }] },
+      'key',
+      () => model,
+      () => 'medium',
+    );
+    await generator.generateContent({ model, contents: 'hello' });
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({
+      output_config: { effort: 'medium' },
+    });
   });
 
   it('shows the reasoning field and <think> blocks as thoughts without replaying them', async () => {

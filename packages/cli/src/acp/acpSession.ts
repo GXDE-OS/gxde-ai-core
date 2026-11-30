@@ -570,6 +570,13 @@ export class Session {
 
                 await this.sendUpdate({
                   sessionUpdate: 'usage_update',
+                  ...(usage.requestCost
+                    ? {
+                        _meta: {
+                          'gxde-ai-core/requestCost': usage.requestCost,
+                        },
+                      }
+                    : {}),
                   used: turnInputTokens + turnOutputTokens,
                   size: tokenLimit(
                     turnModelId || this.context.config.getModel(),

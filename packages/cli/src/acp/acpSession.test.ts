@@ -340,6 +340,7 @@ describe('Session', () => {
         value: {
           reason: FinishReason.STOP,
           usageMetadata: {
+            requestCost: { amount: 0, currency: 'USD' },
             promptTokenCount: 120,
             candidatesTokenCount: 45,
             cachedContentTokenCount: 80,
@@ -395,6 +396,7 @@ describe('Session', () => {
       sessionId: 'session-1',
       update: {
         sessionUpdate: 'usage_update',
+        _meta: { 'gxde-ai-core/requestCost': { amount: 0, currency: 'USD' } },
         used: 165,
         size: 96000,
       },

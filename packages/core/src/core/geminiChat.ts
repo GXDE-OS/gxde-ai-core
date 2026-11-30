@@ -25,7 +25,11 @@ import { AgentChatHistory, type HistoryTurn } from './agentChatHistory.js';
 
 import { randomUUID } from 'node:crypto';
 import { PROVIDER_REASONING_PREFIX } from '../providers/types.js';
-import { applyGeminiReasoningEffort } from './reasoningEffort.js';
+import {
+  applyGeminiReasoningEffort,
+  effortInstruction,
+  getGeminiEfforts,
+} from './reasoningEffort.js';
 import { toParts } from '../code_assist/converter.js';
 import {
   retryWithBackoff,
@@ -1047,17 +1051,32 @@ export class GeminiChat {
       }
 
       lastModelToUse = modelToUse;
+      const requestedEffort = this.context.config.getReasoningEffort?.();
+      const protocol =
+        this.context.config.getContentGeneratorConfig?.()?.providerAccount
+          ?.protocol;
+      const useEffortHint =
+        requestedEffort &&
+        (!protocol || protocol === 'gemini') &&
+        !getGeminiEfforts(
+          modelToUse,
+          currentGenerateContentConfig.thinkingConfig,
+        ).length;
       const thinkingConfig = applyGeminiReasoningEffort(
         modelToUse,
         currentGenerateContentConfig.thinkingConfig,
-        this.context.config.getReasoningEffort?.(),
+        requestedEffort,
       );
       const config: GenerateContentConfig = {
         ...currentGenerateContentConfig,
         ...(thinkingConfig ? { thinkingConfig } : {}),
         // TODO(12622): Ensure we don't overrwrite these when they are
         // passed via config.
-        systemInstruction: this.systemInstruction,
+        systemInstruction: useEffortHint
+          ? [this.systemInstruction, effortInstruction(requestedEffort)]
+              .filter(Boolean)
+              .join('\n\n')
+          : this.systemInstruction,
         tools: this.tools,
         abortSignal,
       };

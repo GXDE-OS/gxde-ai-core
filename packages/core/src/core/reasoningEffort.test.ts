@@ -173,12 +173,12 @@ describe('getSupportedReasoningEfforts', () => {
     ).toEqual(['high', 'max']);
   });
 
-  it('reports no tiers for Anthropic accounts', () => {
+  it('reads declared tiers for Anthropic accounts', () => {
     expect(
       getSupportedReasoningEfforts(
         configWith({ model: 'tiered', account: account('anthropic') }),
       ),
-    ).toEqual([]);
+    ).toEqual(['high', 'max']);
   });
 
   it('uses the resolved thinking config for Gemini models', () => {

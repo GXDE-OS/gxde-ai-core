@@ -137,7 +137,11 @@ export interface GeminiErrorEventValue {
 
 export interface GeminiFinishedEventValue {
   reason: FinishReason | undefined;
-  usageMetadata: GenerateContentResponseUsageMetadata | undefined;
+  usageMetadata:
+    | (GenerateContentResponseUsageMetadata & {
+        requestCost?: { amount: number; currency: string };
+      })
+    | undefined;
 }
 
 export interface ServerToolCallConfirmationDetails {
