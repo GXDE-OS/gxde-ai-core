@@ -11,6 +11,7 @@ export type ProviderProtocol = 'openai' | 'anthropic' | 'gemini';
 export interface ProviderModel {
   id: string;
   contextWindowSize?: number;
+  priceDescription?: string;
   pricing?: ModelPricing;
   enableThinking?: boolean;
   thinkingMandatory?: boolean;

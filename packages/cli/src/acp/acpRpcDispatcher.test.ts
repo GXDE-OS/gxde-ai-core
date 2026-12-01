@@ -177,6 +177,7 @@ describe('GeminiAgent - RPC Dispatcher', () => {
           methods: [
             'gxde-ai-core/auth/providers/list',
             'gxde-ai-core/auth/providers/current',
+            'gxde-ai-core/auth/providers/billing',
             'gxde-ai-core/auth/providers/save',
             'gxde-ai-core/auth/providers/delete',
             'gxde-ai-core/auth/providers/activate',

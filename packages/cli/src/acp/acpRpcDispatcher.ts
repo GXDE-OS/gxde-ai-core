@@ -28,7 +28,8 @@ import { z } from 'zod';
 import { SettingScope, type LoadedSettings } from '../config/settings.js';
 import type { CliArgs } from '../config/config.js';
 import { getAcpErrorMessage } from './acpErrors.js';
-import { fetchProviderModels } from './providerModels.js';
+import { fetchProviderBilling } from './providerBilling.js';
+import { fetchProviderModelCatalog } from './providerModels.js';
 import { AcpSessionManager, type AuthDetails } from './acpSessionManager.js';
 
 // Make the A.C.P able to control the auth providers
@@ -155,6 +156,7 @@ export class GeminiAgent {
               methods: [
                 'gxde-ai-core/auth/providers/list',
                 'gxde-ai-core/auth/providers/current',
+                'gxde-ai-core/auth/providers/billing',
                 'gxde-ai-core/auth/providers/save',
                 'gxde-ai-core/auth/providers/delete',
                 'gxde-ai-core/auth/providers/activate',
@@ -236,6 +238,24 @@ export class GeminiAgent {
       }
       case 'gxde-ai-core/auth/providers/list':
         return this.listProviderAccounts();
+      case 'gxde-ai-core/auth/providers/billing': {
+        const parsed = providerModelsParamsSchema.safeParse(params ?? {});
+        if (!parsed.success)
+          throw new acp.RequestError(-32602, 'Invalid billing account request');
+        const store = readAccounts();
+        const account = store.accounts.find(
+          (item) => item.id === (parsed.data.accountId ?? store.activeId),
+        );
+        if (!account)
+          throw new acp.RequestError(-32000, 'Provider account not found');
+        const key = await loadAccountKey(account.id);
+        if (!key)
+          throw new acp.RequestError(-32000, 'Account API key is missing');
+        return {
+          accountId: account.id,
+          ...(await fetchProviderBilling(account, key)),
+        };
+      }
       case 'gxde-ai-core/auth/providers/current':
         return this.currentProviderAccount();
       case 'gxde-ai-core/auth/providers/save':
@@ -319,14 +339,17 @@ export class GeminiAgent {
     }
 
     try {
-      const ids = await fetchProviderModels(account, apiKey);
+      const models = await fetchProviderModelCatalog(account, apiKey);
       const configured = new Set(account.models.map((item) => item.id));
       return {
         accountId: account.id,
         protocol: account.protocol,
         baseUrl: account.baseUrl,
         currentModel: account.model,
-        models: ids.map((id) => ({ id, configured: configured.has(id) })),
+        models: models.map((model) => ({
+          ...model,
+          configured: configured.has(model.id),
+        })),
       };
     } catch (error) {
       throw new acp.RequestError(

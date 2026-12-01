@@ -6,11 +6,11 @@
  * @license
  */
 
-import type { ProviderAccount } from '@google/gemini-cli-core';
+import type { ProviderAccount, ProviderModel } from '@google/gemini-cli-core';
 
 /** 供应商的 /models 接口统一 15 秒超时 */
 function requestInit(init: RequestInit = {}): RequestInit {
-  return { ...init, signal: AbortSignal.timeout(15000) };
+  return { ...init, redirect: 'error', signal: AbortSignal.timeout(15000) };
 }
 
 function append(base: string, suffix: string): string {
@@ -25,8 +25,17 @@ function versioned(base: string, version: string, path: string): string {
     : `${root}/${version}${path}`;
 }
 
-async function fetchJson(url: string, init: RequestInit): Promise<unknown> {
-  const response = await fetch(url, requestInit(init));
+async function fetchJson(
+  url: string,
+  init: RequestInit,
+  fallbackHeaders?: HeadersInit,
+): Promise<unknown> {
+  let response = await fetch(url, requestInit(init));
+  if ((response.status === 401 || response.status === 403) && fallbackHeaders)
+    response = await fetch(
+      url,
+      requestInit({ ...init, headers: fallbackHeaders }),
+    );
   if (!response.ok) {
     const body = await response.text().catch(() => '');
     const detail = body ? `: ${body.slice(0, 300)}` : '';
@@ -52,36 +61,60 @@ function modelId(value: unknown): string | undefined {
   return undefined;
 }
 
-function modelIds(value: unknown): string[] {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function modelCatalog(value: unknown): ProviderModel[] {
   if (Array.isArray(value)) {
-    return [...new Set(value.map(modelId).filter((id): id is string => !!id))];
+    const entries = new Map<string, ProviderModel>();
+    for (const item of value) {
+      const id = modelId(item);
+      if (!id || entries.has(id)) continue;
+      const model: ProviderModel = { id };
+      if (isRecord(item)) {
+        const raw = item;
+        const context = raw['context_window'] ?? raw['context_length'];
+        if (
+          typeof context === 'number' &&
+          Number.isSafeInteger(context) &&
+          context > 0
+        )
+          model.contextWindowSize = context;
+        const price = raw['price_description'];
+        if (typeof price === 'string')
+          model.priceDescription = price.slice(0, 4000);
+      }
+      entries.set(id, model);
+    }
+    return [...entries.values()];
   }
-  if (value === null || typeof value !== 'object') {
-    return [];
-  }
-  if ('data' in value && Array.isArray(value.data)) {
-    return modelIds(value.data);
-  }
-  if ('models' in value && Array.isArray(value.models)) {
-    return modelIds(value.models);
+  if (value && typeof value === 'object') {
+    if ('data' in value && Array.isArray(value.data))
+      return modelCatalog(value.data);
+    if ('models' in value && Array.isArray(value.models))
+      return modelCatalog(value.models);
   }
   return [];
 }
 
 /**
  * 用账号的 API Key 去上游拉模型列表。
- * 只返回 id；调用方可以再补上下文窗口等元数据。
+ * 保留上下文窗口和上游价格说明。
  */
-export async function fetchProviderModels(
+export async function fetchProviderModelCatalog(
   account: ProviderAccount,
   apiKey: string,
-): Promise<string[]> {
+): Promise<ProviderModel[]> {
   switch (account.protocol) {
     case 'openai': {
-      const value = await fetchJson(append(account.baseUrl, '/models'), {
-        headers: { Authorization: `Bearer ${apiKey}` },
-      });
-      return modelIds(value);
+      const value = await fetchJson(
+        append(account.baseUrl.replace(/\/responses\/?$/, ''), '/models'),
+        {
+          headers: { Authorization: `Bearer ${apiKey}` },
+        },
+      );
+      return modelCatalog(value);
     }
     case 'anthropic': {
       const value = await fetchJson(
@@ -92,15 +125,28 @@ export async function fetchProviderModels(
             'anthropic-version': '2023-06-01',
           },
         },
+        {
+          Authorization: `Bearer ${apiKey}`,
+          'anthropic-version': '2023-06-01',
+        },
       );
-      return modelIds(value);
+      return modelCatalog(value);
     }
     case 'gemini': {
       const url = `${versioned(account.baseUrl, 'v1beta', '/models')}?key=${encodeURIComponent(apiKey)}`;
       const value = await fetchJson(url, {});
-      return modelIds(value);
+      return modelCatalog(value);
     }
     default:
       throw new Error(`Unsupported protocol: ${String(account.protocol)}`);
   }
+}
+
+export async function fetchProviderModels(
+  account: ProviderAccount,
+  apiKey: string,
+): Promise<string[]> {
+  return (await fetchProviderModelCatalog(account, apiKey)).map(
+    (model) => model.id,
+  );
 }

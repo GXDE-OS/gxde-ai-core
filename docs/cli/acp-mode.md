@@ -216,3 +216,21 @@ weekday schedule until their holidays are added. Pricing is maintained in
 The query returns the current ACP session's in-memory ledger. Clients retain
 request records to preserve totals across process restarts. Older histories
 without token and charge records cannot reconstruct past charges.
+
+Provider-reported account totals and balances are available separately through
+`gxde-ai-core/auth/providers/billing`, with optional `accountId` (the active
+account is used by default). Its status is `available`, `unsupported`, or
+`unavailable`. `used` and `remaining` values contain `amount` and `unit`, with
+the scope and query source included. Results are cached for 30 seconds per
+account, endpoint and credential.
+
+The query supports DeepSeek balance and compatible New API usage endpoints. New
+API site configuration determines whether quotas represent USD, CNY or custom
+credits. Custom units and their exchange rates come from the endpoint
+configuration; no relay domain, symbol or conversion rate is hard-coded.
+Dashboard responses also preserve explicitly declared provider units, including
+non-ISO credits. Unlimited quotas have no remaining balance. Legacy dashboard
+values without a declared currency retain an unspecified provider unit. Account
+totals must not be added to the per-conversation request ledger. Model discovery
+also retains upstream `price_description` as `priceDescription` for display,
+without inferring token prices from free text.
