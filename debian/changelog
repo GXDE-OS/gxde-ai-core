@@ -1,3 +1,9 @@
+gxde-ai-core (1.0.1-beta2) unstable; urgency=medium
+
+  * 新增API计费统计模块
+
+ -- CharOfString <root@charofstring.cc>  Mon, 30 Nov 2026 18:14:44 -0600
+
 gxde-ai-core (1.0.1-beta1) unstable; urgency=medium
 
   * 修复无法使用Mistral API的问题
