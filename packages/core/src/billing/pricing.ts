@@ -49,11 +49,21 @@ export function resolveModelPricing(
       ? custom
       : undefined;
   }
-  if (
-    !account ||
-    new URL(account.baseUrl).origin !== 'https://api.deepseek.com'
-  )
+  if (!account) return undefined;
+  const origin = new URL(account.baseUrl).origin;
+  // Reviewed 2026-12-01. Standard global inference, USD per million tokens.
+  // https://docs.mistral.ai/inference/pricing?currency=usd
+  // Official /v1/models confirms mistral-large-latest currently aliases Large 4.
+  if (origin === 'https://api.mistral.ai') {
+    if (
+      ['mistral-large-latest', 'mistral-large-4', 'mistral-large-4-0'].includes(
+        model,
+      )
+    )
+      return { currency: 'USD', input: 0.7, cachedRead: 0.07, output: 2.1 };
     return undefined;
+  }
+  if (origin !== 'https://api.deepseek.com') return undefined;
   const flash = [
     'deepseek-flash',
     'deepseek-v4-flash',

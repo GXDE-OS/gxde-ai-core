@@ -210,7 +210,13 @@ input rate. Official DeepSeek endpoints have built-in Flash/Pro estimates,
 including cache reads and Beijing peak/off-peak periods. These rates were
 reviewed on 2026-11-30, with 2026–2027 holiday schedules. Later years use the
 weekday schedule until their holidays are added. Pricing is maintained in
-`packages/core/src/billing/pricing.ts`.
+`packages/core/src/billing/pricing.ts`. Official Mistral Large 4 endpoints also
+have built-in USD estimates (input $0.70, cached input $0.07, output $2.10 per
+million tokens), including `mistral-large-latest`, `mistral-large-4` and
+`mistral-large-4-0`. These standard global rates and the latest alias were
+reviewed on 2026-12-01; configured prices override the defaults. Other Mistral
+models require configured prices.
+[Mistral pricing](https://docs.mistral.ai/inference/pricing?currency=usd).
 [DeepSeek pricing](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/).
 
 The query returns the current ACP session's in-memory ledger. Clients retain
