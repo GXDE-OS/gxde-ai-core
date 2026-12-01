@@ -30,7 +30,7 @@ it('preserves upstream price descriptions and context metadata while retaining t
             {
               id: 'one',
               context_window: 96000,
-              price_description: '0.1097🦈 / call',
+              price_description: '0.1 credits / call',
             },
           ],
         }),
@@ -42,7 +42,7 @@ it('preserves upstream price descriptions and context metadata while retaining t
     {
       id: 'one',
       contextWindowSize: 96000,
-      priceDescription: '0.1097🦈 / call',
+      priceDescription: '0.1 credits / call',
     },
   ]);
   expect(mock.mock.calls[0][0]).toBe('https://example.test/v1/models');
@@ -63,4 +63,42 @@ it('supports bearer-only model listing on an Anthropic-compatible relay', async 
     ),
   ).toEqual(['one']);
   expect(mock.mock.calls[1][1].headers.Authorization).toBe('Bearer fake-key');
+});
+
+it.each([
+  'context_window',
+  'context_length',
+  'max_context_length',
+  'inputTokenLimit',
+])('reads the upstream context size from %s', async (field) => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [{ id: 'one', [field]: 1048576 }],
+        }),
+      ),
+    ),
+  );
+  expect(await fetchProviderModelCatalog(account, 'fake-key')).toEqual([
+    { id: 'one', contextWindowSize: 1048576 },
+  ]);
+});
+it('ignores invalid context fields while preserving a valid alternate field', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          data: [
+            { id: 'one', context_window: -1, max_context_length: 1048576 },
+          ],
+        }),
+      ),
+    ),
+  );
+  expect(await fetchProviderModelCatalog(account, 'fake-key')).toEqual([
+    { id: 'one', contextWindowSize: 1048576 },
+  ]);
 });

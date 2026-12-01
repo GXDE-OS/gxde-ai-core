@@ -49,6 +49,30 @@ describe('tokenLimit', () => {
     expect(tokenLimit('glm-5', account)).toBe(202752);
   });
 
+  it.each(['mistral-large-latest', 'mistral-large-4', 'mistral-large-4-0'])(
+    'uses the official context window for %s without a configured override',
+    (model) => {
+      const account: ProviderAccount = {
+        id: 'mistral',
+        name: 'Mistral',
+        providerId: 'custom',
+        protocol: 'openai',
+        baseUrl: 'https://api.mistral.ai/v1',
+        model,
+        models: [{ id: model }],
+      };
+      expect(tokenLimit(model, account)).toBe(1_048_576);
+      expect(
+        tokenLimit(model, {
+          ...account,
+          models: [{ id: model, contextWindowSize: 64000 }],
+        }),
+      ).toBe(64000);
+      expect(
+        tokenLimit(model, { ...account, baseUrl: 'https://example.test/v1' }),
+      ).toBe(32768);
+    },
+  );
   it('should return the correct token limit for default models', () => {
     expect(tokenLimit(DEFAULT_GEMINI_MODEL)).toBe(1_048_576);
     expect(tokenLimit(DEFAULT_GEMINI_FLASH_MODEL)).toBe(1_048_576);

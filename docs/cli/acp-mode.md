@@ -240,3 +240,11 @@ values without a declared currency retain an unspecified provider unit. Account
 totals must not be added to the per-conversation request ledger. Model discovery
 also retains upstream `price_description` as `priceDescription` for display,
 without inferring token prices from free text.
+
+Model discovery preserves context limits from `context_window`,
+`context_length`, `max_context_length` (Mistral), and `inputTokenLimit`
+(Gemini). Configured context limits take precedence. Official Mistral Large 4
+aliases default to 1,048,576 tokens and `mistral-large-2512` to 262,144,
+matching `/v1/models` checked on 2026-12-01. This avoids the generic
+32,768-token fallback inflating context usage percentages for existing Mistral
+accounts without explicit limits.

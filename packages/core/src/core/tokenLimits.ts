@@ -33,8 +33,23 @@ export function tokenLimit(
       account.models.find((entry) => entry.id === model) ??
       account.models.find((entry) => entry.id === account.model);
     const id = selected?.id ?? account.model;
+    // /v1/models on the official endpoint reports these exact context sizes.
+    // Reviewed 2026-12-01; a configured override always takes precedence.
+    const mistralContext =
+      new URL(account.baseUrl).origin === 'https://api.mistral.ai'
+        ? [
+            'mistral-large-latest',
+            'mistral-large-4',
+            'mistral-large-4-0',
+          ].includes(id)
+          ? 1_048_576
+          : id === 'mistral-large-2512'
+            ? 262_144
+            : undefined
+        : undefined;
     return (
       selected?.contextWindowSize ??
+      mistralContext ??
       PROVIDER_PRESETS.flatMap((preset) => preset.models).find(
         (entry) => entry.id === id && entry.contextWindowSize,
       )?.contextWindowSize ??

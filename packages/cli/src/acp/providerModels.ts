@@ -74,13 +74,18 @@ function modelCatalog(value: unknown): ProviderModel[] {
       const model: ProviderModel = { id };
       if (isRecord(item)) {
         const raw = item;
-        const context = raw['context_window'] ?? raw['context_length'];
-        if (
-          typeof context === 'number' &&
-          Number.isSafeInteger(context) &&
-          context > 0
-        )
-          model.contextWindowSize = context;
+        const context = [
+          raw['context_window'],
+          raw['context_length'],
+          raw['max_context_length'],
+          raw['inputTokenLimit'],
+        ].find(
+          (value): value is number =>
+            typeof value === 'number' &&
+            Number.isSafeInteger(value) &&
+            value > 0,
+        );
+        if (context !== undefined) model.contextWindowSize = context;
         const price = raw['price_description'];
         if (typeof price === 'string')
           model.priceDescription = price.slice(0, 4000);
