@@ -1,6 +1,7 @@
 /**
  * @license
  * Copyright 2026 Google LLC
+ * Modifications Copyright 2026 CharOfString <root@charofstring.cc>
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -285,6 +286,18 @@ export function toToolCallContent(
         content: { type: 'text', text: toolResult.returnDisplay },
       };
     } else {
+      if (Array.isArray(toolResult.returnDisplay)) {
+        const text = toolResult.returnDisplay
+          .map((line) =>
+            line
+              .map((token) => token.text)
+              .join('')
+              .trimEnd(),
+          )
+          .join('\n')
+          .trimEnd();
+        return { type: 'content', content: { type: 'text', text } };
+      }
       if ('fileName' in toolResult.returnDisplay) {
         return {
           type: 'diff',

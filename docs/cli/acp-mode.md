@@ -309,3 +309,18 @@ that request's parts (including completed tool results), without replaying the
 original user prompt or re-executing previous tool calls. The checkpoint is
 session-local, replaced by a new prompt, and consumed after a successful retry.
 If unavailable, Core returns an error instead of restarting the task.
+
+### Shell call details
+
+Tool call notifications include standard ACP `rawInput` so clients can retain
+the exact shell command and any explicit `dir_path` independently of its display
+title. Output-only updates do not replace these inputs. Terminal cell arrays
+(`AnsiOutput`) are converted to text content, preserving line breaks,
+indentation and Unicode while removing terminal right-padding. The same
+conversion applies when restoring recorded tool calls.
+
+When a shell command fails, its captured output is sent along with the error; a
+nonzero exit code is reported as a failed tool call. The model's error response
+also retains output, so both the UI and subsequent diagnosis can inspect it.
+Clients should render output as selectable text, never HTML, and allow shell
+calls without output to expand so their commands remain inspectable.

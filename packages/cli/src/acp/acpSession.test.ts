@@ -398,6 +398,106 @@ describe('Session', () => {
     });
   });
 
+  it.each(['success', 'nonzero', 'error'])(
+    'preserves shell command and output for %s',
+    async (mode) => {
+      const failed = mode !== 'success';
+      const command = "printf 'first\\nsecond\\n'; printf 'stderr\\n' >&2";
+      const args = {
+        command,
+        dir_path: '/test',
+        description: 'Inspect output',
+      };
+      const ansi = [
+        [
+          {
+            text: 'first 中文',
+            bold: false,
+            italic: false,
+            underline: false,
+            dim: false,
+            inverse: false,
+            isUninitialized: false,
+            fg: '',
+            bg: '',
+          },
+        ],
+      ];
+      mockTool.build.mockReturnValue({
+        getDescription: () => 'Short summary',
+        toolLocations: () => [],
+        shouldConfirmExecute: vi.fn().mockResolvedValue(null),
+        execute: vi.fn().mockResolvedValue({
+          llmContent: 'first 中文',
+          returnDisplay: ansi,
+          ...(mode === 'nonzero'
+            ? { data: { exitCode: 7, isError: true } }
+            : {}),
+          ...(mode === 'error' ? { error: { message: 'spawn failed' } } : {}),
+        }),
+      });
+      mockSendMessageStream
+        .mockReturnValueOnce(
+          createMockStream([
+            {
+              type: GeminiEventType.ToolCallRequest,
+              value: {
+                callId: 'shell-1',
+                name: 'run_shell_command',
+                args,
+                isClientInitiated: false,
+                prompt_id: 'p',
+              },
+            },
+          ]),
+        )
+        .mockReturnValueOnce(
+          createMockStream([{ type: GeminiEventType.Content, value: 'Done' }]),
+        );
+      await session.prompt({
+        sessionId: 'session-1',
+        prompt: [{ type: 'text', text: 'Run command' }],
+      });
+      const updates = vi
+        .mocked(mockConnection.sessionUpdate)
+        .mock.calls.map(([params]) => params.update);
+      expect(updates).toContainEqual(
+        expect.objectContaining({ sessionUpdate: 'tool_call', rawInput: args }),
+      );
+      expect(updates).toContainEqual(
+        expect.objectContaining({
+          sessionUpdate: 'tool_call_update',
+          status: failed ? 'failed' : 'completed',
+          content: expect.arrayContaining([
+            { type: 'content', content: { type: 'text', text: 'first 中文' } },
+          ]),
+        }),
+      );
+      if (failed) {
+        expect(updates).toContainEqual(
+          expect.objectContaining({
+            status: 'failed',
+            content: expect.arrayContaining([
+              {
+                type: 'content',
+                content: {
+                  type: 'text',
+                  text:
+                    mode === 'error'
+                      ? 'spawn failed'
+                      : 'Command exited with code: 7',
+                },
+              },
+            ]),
+          }),
+        );
+        expect(
+          JSON.stringify(mockSendMessageStream.mock.calls[1][0]),
+        ).toContain('first 中文');
+      }
+    },
+  );
+
   it('should enable chat mode without changing the approval mode', () => {
     expect(session.setMode('chat')).toEqual({});
 

@@ -377,28 +377,20 @@ export class Session {
         // Tool calls
         if (msg.toolCalls) {
           for (const toolCall of msg.toolCalls) {
-            const toolCallContent: acp.ToolCallContent[] = [];
-            if (toolCall.resultDisplay) {
-              if (typeof toolCall.resultDisplay === 'string') {
-                toolCallContent.push({
-                  type: 'content',
-                  content: { type: 'text', text: toolCall.resultDisplay },
-                });
-              } else if ('fileName' in toolCall.resultDisplay) {
-                toolCallContent.push({
-                  type: 'diff',
-                  path: toolCall.resultDisplay.fileName,
-                  oldText: toolCall.resultDisplay.originalContent,
-                  newText: toolCall.resultDisplay.newContent,
-                });
-              }
-            }
+            const content = toToolCallContent({
+              llmContent: '',
+              returnDisplay: toolCall.resultDisplay ?? '',
+            });
+            const toolCallContent: acp.ToolCallContent[] = content
+              ? [content]
+              : [];
 
             const tool = this.context.toolRegistry.getTool(toolCall.name);
 
             await this.sendUpdate({
               sessionUpdate: 'tool_call',
               toolCallId: toolCall.id,
+              rawInput: toolCall.args,
               status:
                 toolCall.status === CoreToolCallStatus.Success
                   ? 'completed'
@@ -812,6 +804,7 @@ export class Session {
 
     const startTime = Date.now();
 
+    let completedResult: ToolResult | undefined;
     const errorResponse = (error: Error) => {
       const durationMs = Date.now() - startTime;
       logToolCall(
@@ -835,7 +828,12 @@ export class Session {
           functionResponse: {
             id: callId,
             name: fc.name ?? '',
-            response: { error: error.message },
+            response: {
+              error: error.message,
+              ...(completedResult
+                ? { output: partListUnionToString(completedResult.llmContent) }
+                : {}),
+            },
           },
         },
       ];
@@ -913,6 +911,7 @@ export class Session {
 
         await this.sendUpdate({
           sessionUpdate: 'tool_call',
+          rawInput: args,
           toolCallId: callId,
           status: 'pending',
           title: displayTitle,
@@ -1020,6 +1019,7 @@ export class Session {
 
         await this.sendUpdate({
           sessionUpdate: 'tool_call',
+          rawInput: args,
           toolCallId: callId,
           status: 'in_progress',
           title: displayTitle,
@@ -1032,6 +1032,16 @@ export class Session {
       const toolResult: ToolResult = await invocation.execute({
         abortSignal,
       });
+      completedResult = toolResult;
+      if (
+        fc.name === 'run_shell_command' &&
+        !toolResult.error &&
+        toolResult.data?.['isError'] === true
+      ) {
+        throw new Error(
+          `Command exited with code: ${String(toolResult.data['exitCode'] ?? 'unknown')}`,
+        );
+      }
       const content = toToolCallContent(toolResult);
 
       const updateContent: acp.ToolCallContent[] = content ? [content] : [];
@@ -1100,16 +1110,21 @@ export class Session {
     } catch (e) {
       const error = e instanceof Error ? e : new Error(String(e));
 
+      const priorOutput = completedResult
+        ? toToolCallContent({ ...completedResult, error: undefined })
+        : null;
       await this.sendUpdate({
         sessionUpdate: 'tool_call_update',
         toolCallId: callId,
         status: 'failed',
         content: [
+          ...(priorOutput ? [priorOutput] : []),
           { type: 'content', content: { type: 'text', text: error.message } },
         ],
         kind: toAcpToolKind(tool.kind),
       });
 
+      const responseParts = errorResponse(error);
       this.chat.recordCompletedToolCalls(this.context.config.getActiveModel(), [
         {
           status: CoreToolCallStatus.Error,
@@ -1123,23 +1138,15 @@ export class Session {
           tool,
           response: {
             callId,
-            responseParts: [
-              {
-                functionResponse: {
-                  id: callId,
-                  name: fc.name ?? '',
-                  response: { error: error.message },
-                },
-              },
-            ],
-            resultDisplay: error.message,
+            responseParts,
+            resultDisplay: completedResult?.returnDisplay ?? error.message,
             error,
             errorType: undefined,
           },
         },
       ]);
 
-      return errorResponse(error);
+      return responseParts;
     }
   }
 
