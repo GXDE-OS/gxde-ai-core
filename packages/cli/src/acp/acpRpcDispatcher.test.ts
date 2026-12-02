@@ -402,6 +402,14 @@ describe('GeminiAgent - RPC Dispatcher', () => {
       expect(result).toEqual({
         presets: PROVIDER_PRESETS,
         accounts: [account],
+        billingPolicies: {
+          [account.id]: {
+            official: true,
+            providerId: 'deepseek',
+            query: 'balance',
+            automatic: true,
+          },
+        },
         activeAccountId: account.id,
       });
     });

@@ -7,11 +7,19 @@
  */
 import { createHash } from 'node:crypto';
 import type { ProviderAccount } from '@google/gemini-cli-core';
+import { providerBillingPolicy } from './providerBillingPolicy.js';
 
 type Money = { amount: number; unit: string };
 export interface ProviderBilling {
   status: 'available' | 'unsupported' | 'unavailable';
   scope: 'apiKey' | 'account';
+  official: boolean;
+  providerId?: string;
+  quotas?: Array<{
+    id: string;
+    usedPercent: number;
+    window: '5h' | 'week' | 'month';
+  }>;
   used?: Money;
   remaining?: Money;
   source?: string;
@@ -35,10 +43,12 @@ function billingUnit(value: unknown): string | undefined {
   return unit.length > 0 && unit.length <= 64 ? unit : undefined;
 }
 
-async function read(url: string, key?: string) {
+async function read(url: string, key?: string, rawAuthorization = false) {
   try {
     const response = await fetch(url, {
-      headers: key ? { Authorization: `Bearer ${key}` } : {},
+      headers: key
+        ? { Authorization: rawAuthorization ? key : `Bearer ${key}` }
+        : {},
       redirect: 'error',
       signal: AbortSignal.timeout(10000),
     });
@@ -53,15 +63,23 @@ async function read(url: string, key?: string) {
 async function readProviderBilling(
   account: ProviderAccount,
   key: string,
-): Promise<ProviderBilling> {
+): Promise<Omit<ProviderBilling, 'official' | 'providerId'>> {
+  const policy = providerBillingPolicy(account);
   const origin = new URL(account.baseUrl).origin;
   if (origin === 'https://api.deepseek.com') {
     const result = await read(origin + '/user/balance', key);
     const balances = result.data['balance_infos'];
-    const balance = Array.isArray(balances) ? object(balances[0]) : {};
+    const entries = Array.isArray(balances)
+      ? balances
+          .map(object)
+          .filter((entry) => number(entry['total_balance']) !== undefined)
+      : [];
+    const balance =
+      entries.find((entry) => entry['currency'] === 'CNY') ?? entries[0] ?? {};
     const amount = number(balance['total_balance']);
     const unit = balance['currency'];
-    return amount !== undefined &&
+    return result.status === 200 &&
+      amount !== undefined &&
       typeof unit === 'string' &&
       /^[A-Z]{3}$/.test(unit)
       ? {
@@ -72,6 +90,123 @@ async function readProviderBilling(
         }
       : { status: 'unavailable', scope: 'account' };
   }
+
+  if (policy.providerId === 'moonshot') {
+    const result = await read(origin + '/v1/users/me/balance', key);
+    const amount = number(object(result.data['data'])['available_balance']);
+    return result.status === 200 &&
+      result.data['status'] !== false &&
+      result.data['code'] === 0 &&
+      amount !== undefined
+      ? {
+          status: 'available',
+          scope: 'account',
+          remaining: {
+            amount,
+            unit: origin === 'https://api.moonshot.cn' ? 'CNY' : 'USD',
+          },
+          source: '/v1/users/me/balance',
+        }
+      : { status: 'unavailable', scope: 'account' };
+  }
+  if (policy.providerId === 'minimax') {
+    // MiniMax-AI/cli selects account balance for pay-as-you-go sk-api- keys.
+    // Its balance response does not declare a currency: keep that unit unspecified.
+    const source = key.startsWith('sk-api-')
+      ? '/account/query_balance'
+      : '/v1/token_plan/remains';
+    const result = await read(origin + source, key);
+    const base = object(result.data['base_resp']);
+    if (
+      result.status !== 200 ||
+      (base['status_code'] !== undefined && base['status_code'] !== 0)
+    )
+      return { status: 'unavailable', scope: 'account' };
+    const amount = number(result.data['available_amount']);
+    if (source === '/account/query_balance')
+      return amount !== undefined
+        ? {
+            status: 'available',
+            scope: 'account',
+            source,
+            remaining: {
+              amount,
+              unit: billingUnit(result.data['currency']) ?? '',
+            },
+          }
+        : { status: 'unavailable', scope: 'account' };
+    const models = result.data['model_remains'];
+    const entries = Array.isArray(models) ? models.map(object) : [];
+    const selected =
+      entries.find((row) => row['model_name'] === account.model) ??
+      entries.find((row) => row['model_name'] === 'general') ??
+      entries.find((row) => {
+        const name = row['model_name'];
+        return typeof name === 'string' && /^MiniMax-M/i.test(name);
+      });
+    const quotas: NonNullable<ProviderBilling['quotas']> = [];
+    if (selected)
+      for (const [prefix, window] of [
+        ['current_interval', '5h'],
+        ['current_weekly', 'week'],
+      ] as const) {
+        const remaining = number(selected[prefix + '_remaining_percent']);
+        if (
+          selected[prefix + '_status'] !== 3 &&
+          remaining !== undefined &&
+          remaining >= 0 &&
+          remaining <= 100
+        )
+          quotas.push({ id: prefix, window, usedPercent: 100 - remaining });
+      }
+    return quotas.length
+      ? { status: 'available', scope: 'account', source, quotas }
+      : { status: 'unavailable', scope: 'account' };
+  }
+  if (
+    (policy.providerId === 'zai' || policy.providerId === 'bigmodel') &&
+    policy.query === 'quota'
+  ) {
+    const result = await read(
+      origin + '/api/monitor/usage/quota/limit',
+      key,
+      true,
+    );
+    const data = object(result.data['data']);
+    const limits = data['limits'];
+    const quotas: NonNullable<ProviderBilling['quotas']> = [];
+    if (
+      result.status === 200 &&
+      result.data['success'] === true &&
+      Array.isArray(limits)
+    )
+      for (const item of limits) {
+        const row = object(item);
+        const id = row['type'];
+        const percent = number(row['percentage']);
+        if (
+          typeof id === 'string' &&
+          ['TOKENS_LIMIT', 'TIME_LIMIT'].includes(id) &&
+          percent !== undefined &&
+          percent >= 0 &&
+          percent <= 100
+        )
+          quotas.push({
+            id,
+            usedPercent: percent,
+            window: id === 'TOKENS_LIMIT' ? '5h' : 'month',
+          });
+      }
+    return quotas.length
+      ? {
+          status: 'available',
+          scope: 'account',
+          quotas,
+          source: '/api/monitor/usage/quota/limit',
+        }
+      : { status: 'unavailable', scope: 'account' };
+  }
+  if (policy.official) return { status: 'unsupported', scope: 'account' };
 
   const [status, token] = await Promise.all([
     read(origin + '/api/status'),
@@ -160,7 +295,13 @@ export async function fetchProviderBilling(
   let request = pending.get(identity);
   if (!request) {
     request = readProviderBilling(account, key)
-      .then((value) => {
+      .then((result) => {
+        const policy = providerBillingPolicy(account);
+        const value: ProviderBilling = {
+          ...result,
+          official: policy.official,
+          providerId: policy.providerId,
+        };
         cache.set(identity, { expires: Date.now() + 30_000, value });
         return value;
       })

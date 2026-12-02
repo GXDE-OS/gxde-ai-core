@@ -228,11 +228,13 @@ Estimated `charge.pricing` persists the rates actually used (`currency`,
 `input`, `output`, optional cache rates) and their provenance: `origin`
 (`official`, `cache`, `builtin`, `configured`), `url`, `retrievedAt` or `asOf`,
 and `stale`. Historical request amounts never change when prices refresh. AI See
-shows source and date in the usage tooltip and labels estimates made with older
-rates. DeepSeek peak/off-peak prices are independently read from the official
-table and selected at request time using Beijing time and the 2026–2027 holiday
-schedules. Changed time-band policies are rejected rather than guessed; later
-years retain the weekday schedule until holiday definitions are maintained.
+only displays queried financial data for recognized official endpoints; local
+estimates and relay totals are not automatic header fallbacks. See
+[official provider billing capabilities](./provider-billing.md). DeepSeek
+peak/off-peak prices are independently read from the official table and selected
+at request time using Beijing time and the 2026–2027 holiday schedules. Changed
+time-band policies are rejected rather than guessed; later years retain the
+weekday schedule until holiday definitions are maintained.
 
 The synchronous `UsageLedger.record` API retains built-in estimation for callers
 that explicitly need an offline ledger; ACP uses `recordAsync` for live pricing.
@@ -249,7 +251,13 @@ Provider-reported account totals and balances are available separately through
 account is used by default). Its status is `available`, `unsupported`, or
 `unavailable`. `used` and `remaining` values contain `amount` and `unit`, with
 the scope and query source included. Results are cached for 30 seconds per
-account, endpoint and credential.
+account, endpoint and credential. The account-list response also provides
+`billingPolicies`, keyed by account ID, with `official`, `providerId`, `query`,
+and `automatic`. Billing results include `official` and `providerId`, and may
+include `quotas` (`id`, `window`, `usedPercent`) independently of monetary
+values. Only verified official balance/plan-query policies are polled
+automatically by AI See. Existing generic relay queries remain available for
+explicit manual use.
 
 The query supports DeepSeek balance and compatible New API usage endpoints. New
 API site configuration determines whether quotas represent USD, CNY or custom

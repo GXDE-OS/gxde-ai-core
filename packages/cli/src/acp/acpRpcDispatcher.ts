@@ -29,6 +29,7 @@ import { SettingScope, type LoadedSettings } from '../config/settings.js';
 import type { CliArgs } from '../config/config.js';
 import { getAcpErrorMessage } from './acpErrors.js';
 import { fetchProviderBilling } from './providerBilling.js';
+import { providerBillingPolicy } from './providerBillingPolicy.js';
 import { fetchProviderModelCatalog } from './providerModels.js';
 import { AcpSessionManager, type AuthDetails } from './acpSessionManager.js';
 
@@ -364,6 +365,12 @@ export class GeminiAgent {
     return {
       presets: PROVIDER_PRESETS,
       accounts: store.accounts,
+      billingPolicies: Object.fromEntries(
+        store.accounts.map((account) => [
+          account.id,
+          providerBillingPolicy(account),
+        ]),
+      ),
       activeAccountId: store.activeId,
     };
   }
