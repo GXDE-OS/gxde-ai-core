@@ -70,6 +70,17 @@ _GXDE AI Core_ 是 Google _Gemini CLI_
 - 支持设置全局输出语言。
 - 可选模型思考强度（移植自 [qwen-code](https://github.com/qwenLM/qwen-code)）。
 
+### 文档输入
+
+PDF 输入能力移植自 [OpenCode](https://github.com/anomalyco/opencode)。
+`read_file`、明确指定 PDF 的
+`read_many_files`，以及 ACP 内嵌资源可以把 PDF 原始内容传给支持文档的模型。OpenAI 兼容接口使用原生
+`file` 内容块，Anthropic使用 `document`，Mistral 预设使用
+`document_url`；工具返回的媒体内容与 JSON 工具结果分开传递。Gemini 沿用已有的原生 PDF 通道。单个 PDF 上限为 20
+MiB，供应商可能另有更低限制。
+
+这是模型原生文档输入，没有附加本地文字提取或 OCR 引擎；纯文本模型不会因此获得 PDF 解析能力，也不包含 DOCX、XLSX 等 Office 文件转换。扫描件和页面图像需要所选模型具备相应的 PDF 理解能力。使用方法见[文档输入说明](docs/tools/documents.md)，固定来源版本、移植范围和 MIT 许可证见[上游来源声明](third_party/opencode/README.md)。源码、npm 包、bundle 和独立程序均携带相应许可证与版权声明。
+
 ### 技术栈
 
 - **运行时**：Node.js（≥20.0.0，开发环境推荐 ~20.19.0）。

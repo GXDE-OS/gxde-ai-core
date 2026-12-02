@@ -5,6 +5,11 @@
  */
 
 import {
+  inlineMediaBlock,
+  anthropicMediaBlock,
+  type InlineMediaBlock,
+} from './documentContent.js';
+import {
   GenerateContentResponse,
   FinishReason,
   type Content,
@@ -154,9 +159,7 @@ function streamError(error: unknown): Error {
   );
 }
 
-type MessageBlock =
-  | { type: 'text'; text: string }
-  | { type: 'image_url'; image_url: { url: string } };
+type MessageBlock = { type: 'text'; text: string } | InlineMediaBlock;
 
 interface OpenAIMessage {
   role: string;
@@ -236,6 +239,7 @@ function toolSchema(value: unknown): unknown {
 
 export function openAIMessages(
   request: GenerateContentParameters,
+  documentFormat: 'file' | 'document_url' = 'file',
 ): OpenAIMessage[] {
   const result: OpenAIMessage[] = [];
   const system = systemText(request);
@@ -257,16 +261,7 @@ export function openAIMessages(
           blocks.push({ type: 'text', text: part.text });
         }
       } else if (part.inlineData) {
-        if (!part.inlineData.mimeType?.startsWith('image/')) {
-          throw new Error('This provider route supports inline images only.');
-        }
-
-        blocks.push({
-          type: 'image_url',
-          image_url: {
-            url: `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`,
-          },
-        });
+        blocks.push(inlineMediaBlock(part.inlineData, documentFormat));
       } else if (part.functionCall) {
         if (
           !reasoning &&
@@ -309,6 +304,12 @@ export function openAIMessages(
           tool_call_id: id,
           content: JSON.stringify(response.response ?? {}),
         });
+        // OpenCode keeps tool media outside JSON tool output, in the next user content.
+        for (const media of response.parts ?? []) {
+          if (media.inlineData) {
+            blocks.push(inlineMediaBlock(media.inlineData, documentFormat));
+          }
+        }
       } else if (part.fileData) {
         throw new Error(
           'File URIs are not supported by this provider route; use inline content.',
@@ -358,16 +359,7 @@ function anthropicMessages(
           if (block['type'] === 'text') {
             blocks.push(block);
           } else {
-            const url = block.image_url.url;
-            const match = /^data:([^;]+);base64,(.*)$/.exec(url);
-            if (!match) {
-              throw new Error('Invalid image data.');
-            }
-
-            blocks.push({
-              type: 'image',
-              source: { type: 'base64', media_type: match[1], data: match[2] },
-            });
+            blocks.push(anthropicMediaBlock(block));
           }
         }
       }
@@ -646,7 +638,10 @@ export class ProviderContentGenerator implements ContentGenerator {
       stream: true,
       messages: anthropic
         ? anthropicMessages(request)
-        : openAIMessages(request),
+        : openAIMessages(
+            request,
+            this.account.providerId === 'mistral' ? 'document_url' : 'file',
+          ),
       ...(tools.length ? { tools } : {}),
       ...(request.config?.temperature !== undefined
         ? { temperature: request.config.temperature }

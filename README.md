@@ -73,6 +73,24 @@ and comes with the following modifications:
 - You may select model effort. (ported from
   [qwen-code](https://github.com/qwenLM/qwen-code)).
 
+### Document input
+
+PDF input is adapted from [OpenCode](https://github.com/anomalyco/opencode).
+`read_file`, explicitly requested PDFs in `read_many_files`, and ACP embedded
+resources can deliver PDF bytes to a document-capable model. OpenAI-compatible
+routes send native `file` blocks, Anthropic sends `document` blocks, and the
+Mistral preset uses `document_url`. Tool media remains separate from JSON tool
+results; Gemini keeps its existing native PDF path. Each PDF is limited to 20
+MiB, and the provider may impose lower limits.
+
+This is model-native document input, not a local text extractor or OCR engine. A
+text-only model does not gain PDF support from this port; Office documents such
+as DOCX/XLSX are not converted. Scans and page images require a model that can
+interpret the PDF. See [document input](docs/tools/documents.md) for usage and
+[upstream attribution](third_party/opencode/README.md) for the pinned source
+revision, port scope and MIT license. License notices are included in source,
+npm, bundle and standalone distributions.
+
 ### Built With
 
 - **Runtime**: Node.js (≥20.0.0, ~20.19.0 recommended for dev).

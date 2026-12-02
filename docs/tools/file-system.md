@@ -22,7 +22,9 @@ Lists the names of files and subdirectories directly within a specified path.
 ### `read_file` (ReadFile)
 
 Reads and returns the content of a specific file. Supports text, images, audio,
-and PDF.
+and PDF. PDFs are sent as native document content to a compatible model rather
+than extracted text lines. See [document input](documents.md) for provider
+formats, the 20 MiB bound and OCR/conversion limits.
 
 - **Tool name:** `read_file`
 - **Arguments:**

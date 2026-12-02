@@ -70,6 +70,10 @@ if (packageName === 'core' || packageName === 'cli') {
     join(root, 'third_party/qwen-code/LICENSE'),
     join(licenseDir, 'qwen-code-LICENSE'),
   );
+  cpSync(
+    join(root, 'third_party/opencode/LICENSE'),
+    join(licenseDir, 'opencode-LICENSE'),
+  );
 }
 
 // touch dist/.last_build

@@ -374,6 +374,30 @@ describe('Session', () => {
     expect(mockSendMessageStream).toHaveBeenCalledTimes(3);
   });
 
+  it('preserves an ACP embedded PDF as native document bytes', async () => {
+    const data = Buffer.from('%PDF-1.7\n%%EOF').toString('base64');
+    mockSendMessageStream.mockReturnValue(
+      createMockStream([{ type: GeminiEventType.Content, value: 'Summary' }]),
+    );
+    await session.prompt({
+      sessionId: 'session-1',
+      prompt: [
+        { type: 'text', text: 'Read the attached PDF' },
+        {
+          type: 'resource',
+          resource: {
+            uri: 'attachment://report.pdf',
+            mimeType: 'application/pdf',
+            blob: data,
+          },
+        },
+      ],
+    });
+    expect(mockSendMessageStream.mock.calls[0][0]).toContainEqual({
+      inlineData: { mimeType: 'application/pdf', data },
+    });
+  });
+
   it('should enable chat mode without changing the approval mode', () => {
     expect(session.setMode('chat')).toEqual({});
 

@@ -42,6 +42,10 @@ copyFileSync(
   join(root, 'third_party/qwen-code/LICENSE'),
   join(licenseDir, 'qwen-code-LICENSE'),
 );
+copyFileSync(
+  join(root, 'third_party/opencode/LICENSE'),
+  join(licenseDir, 'opencode-LICENSE'),
+);
 
 // 1. Copy Sandbox definitions (.sb)
 const sbFiles = glob.sync('packages/**/*.sb', { cwd: root });

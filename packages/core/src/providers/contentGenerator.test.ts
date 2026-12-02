@@ -12,6 +12,7 @@ import {
   openAIMessages,
   readSSE,
 } from './contentGenerator.js';
+import { convertToFunctionResponse } from '../utils/generateContentResponseUtilities.js';
 import { stripToolCallIdPrefixes } from '../core/geminiChat.js';
 import type { ProviderAccount } from './types.js';
 
@@ -830,5 +831,169 @@ describe('ThinkTagSplitter', () => {
 
   it('releases a held partial open tag at the end', () => {
     expect(run(['<th'])).toEqual({ thought: '', answer: '<th' });
+  });
+});
+
+describe('OpenCode document protocol port', () => {
+  const data = Buffer.from('%PDF-1.7\n% native PDF fixture\n%%EOF').toString(
+    'base64',
+  );
+  const inlineData = { mimeType: 'application/pdf', data };
+  const fileBlock = {
+    type: 'file',
+    file: {
+      filename: 'document.pdf',
+      file_data: `data:application/pdf;base64,${data}`,
+    },
+  };
+
+  it.each(['openai', 'anthropic', 'mistral'] as const)(
+    'sends a native PDF document over the %s route',
+    async (route) => {
+      const fetcher = vi.fn(async (_url: string, _init?: RequestInit) =>
+        route === 'anthropic'
+          ? sse([
+              { type: 'content_block_delta', delta: { text: 'Summary' } },
+              { type: 'message_delta', delta: { stop_reason: 'end_turn' } },
+            ])
+          : sse([
+              {
+                choices: [
+                  { delta: { content: 'Summary' }, finish_reason: 'stop' },
+                ],
+              },
+              '[DONE]',
+            ]),
+      );
+      vi.stubGlobal('fetch', fetcher);
+      const generator = new ProviderContentGenerator(
+        {
+          ...account,
+          providerId: route,
+          protocol: route === 'anthropic' ? 'anthropic' : 'openai',
+        },
+        'fake-key',
+        () => 'chat',
+      );
+      const response = await generator.generateContent({
+        model: 'chat',
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: 'Summarize the document' }, { inlineData }],
+          },
+        ],
+      });
+      expect(response.text).toBe('Summary');
+      const body = JSON.parse(String(fetcher.mock.calls[0][1]?.body));
+      expect(body.messages[0].content[0]).toEqual({
+        type: 'text',
+        text: 'Summarize the document',
+      });
+      expect(body.messages[0].content[1]).toEqual(
+        route === 'anthropic'
+          ? {
+              type: 'document',
+              title: 'document.pdf',
+              source: { type: 'base64', media_type: 'application/pdf', data },
+            }
+          : route === 'mistral'
+            ? {
+                type: 'document_url',
+                document_url: `data:application/pdf;base64,${data}`,
+              }
+            : fileBlock,
+      );
+    },
+  );
+
+  it('preserves all tool-result pairings before attaching nested document media', () => {
+    const messages = openAIMessages({
+      model: 'chat',
+      contents: [
+        {
+          role: 'model',
+          parts: ['first', 'second'].map((id) => ({
+            functionCall: { id, name: 'read_file', args: {} },
+          })),
+        },
+        {
+          role: 'user',
+          parts: ['first', 'second'].map((id) => ({
+            functionResponse: {
+              id,
+              name: 'read_file',
+              response: { output: 'PDF read' },
+              parts: [{ inlineData }],
+            },
+          })),
+        },
+      ],
+    });
+    expect(messages.map((message) => message.role)).toEqual([
+      'assistant',
+      'tool',
+      'tool',
+      'user',
+    ]);
+    expect(messages[1]).toMatchObject({
+      tool_call_id: 'first',
+      content: '{"output":"PDF read"}',
+    });
+    expect(messages[2]).toMatchObject({
+      tool_call_id: 'second',
+      content: '{"output":"PDF read"}',
+    });
+    expect(messages[3].content).toEqual([fileBlock, fileBlock]);
+    expect(JSON.stringify(messages.slice(1, 3))).not.toContain(data);
+  });
+
+  it('forwards read_file PDF output without embedding base64 in JSON tool text', () => {
+    const parts = convertToFunctionResponse(
+      'read_file',
+      'read-pdf',
+      [{ inlineData }],
+      'claude-opus-4-6',
+    );
+    const messages = openAIMessages({
+      model: 'chat',
+      contents: [
+        {
+          role: 'model',
+          parts: [
+            { functionCall: { id: 'read-pdf', name: 'read_file', args: {} } },
+          ],
+        },
+        { role: 'user', parts },
+      ],
+    });
+    expect(messages[1]).toMatchObject({
+      role: 'tool',
+      tool_call_id: 'read-pdf',
+    });
+    expect(messages[1].content).not.toContain(data);
+    expect(messages[2]).toMatchObject({ role: 'user', content: [fileBlock] });
+  });
+
+  it('keeps inline images working alongside documents', () => {
+    const messages = openAIMessages({
+      model: 'chat',
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { inlineData },
+            { inlineData: { mimeType: 'image/png', data: 'aW1hZ2U=' } },
+          ],
+        },
+      ],
+    });
+    expect(messages[0].content).toEqual([
+      fileBlock,
+      {
+        type: 'image_url',
+        image_url: { url: 'data:image/png;base64,aW1hZ2U=' },
+      },
+    ]);
   });
 });

@@ -408,6 +408,21 @@ export default tseslint.config(
       },
     },
   },
+  // Preserve the upstream MIT notice on the OpenCode document port.
+  {
+    files: ['./packages/core/src/providers/documentContent.ts'],
+    rules: {
+      'headers/header-format': ['error', {
+        source: 'string',
+        content: [
+          '@license',
+          'Copyright (c) 2025 opencode',
+          'Modifications Copyright 2026 CharOfString <root@charofstring.cc>',
+          'SPDX-License-Identifier: MIT',
+        ].join('\n'),
+      }],
+    },
+  },
   // extra settings for scripts that we run directly with node
   {
     files: ['packages/vscode-ide-companion/scripts/**/*.js'],
