@@ -301,3 +301,11 @@ request, the same metadata is sent with `phase: "retry"`; clients restore that
 snapshot before appending replacement chunks. Tool requests and per-attempt
 usage are also cleared on retry. Clients that ignore this optional metadata
 remain protocol compatible.
+
+For a manual in-place retry after an interrupted request, send `session/prompt`
+with an empty `prompt` and `_meta["gxde-ai-core/retry"]: true`. Core restores
+the history checkpoint immediately before the failed model request and resends
+that request's parts (including completed tool results), without replaying the
+original user prompt or re-executing previous tool calls. The checkpoint is
+session-local, replaced by a new prompt, and consumed after a successful retry.
+If unavailable, Core returns an error instead of restarting the task.

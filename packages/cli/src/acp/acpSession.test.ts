@@ -108,6 +108,8 @@ describe('Session', () => {
       addHistory: vi.fn(),
       recordCompletedToolCalls: vi.fn(),
       getHistory: vi.fn().mockReturnValue([]),
+      getHistoryTurns: vi.fn().mockReturnValue([]),
+      setHistory: vi.fn(),
     } as unknown as Mocked<GeminiChat>;
     mockTool = {
       kind: 'read',
@@ -306,6 +308,70 @@ describe('Session', () => {
         content: { type: 'text', text: 'Recovered response' },
       }),
     );
+  });
+
+  it('manually retries the failed model request with completed tool context', async () => {
+    const completedHistory = [
+      {
+        id: 'completed-tool-call',
+        content: {
+          role: 'model',
+          parts: [
+            { functionCall: { id: 'call-1', name: 'test_tool', args: {} } },
+          ],
+        },
+      },
+    ];
+    mockChat.getHistoryTurns
+      .mockReturnValueOnce([])
+      .mockReturnValue(completedHistory);
+    mockSendMessageStream
+      .mockReturnValueOnce(
+        createMockStream([
+          {
+            type: GeminiEventType.ToolCallRequest,
+            value: {
+              callId: 'call-1',
+              name: 'test_tool',
+              args: {},
+              isClientInitiated: false,
+              prompt_id: 'p',
+            },
+          },
+        ]),
+      )
+      .mockImplementationOnce(async function* () {
+        yield { type: GeminiEventType.Content, value: 'Partial response' };
+        throw new TypeError('terminated');
+      })
+      .mockReturnValueOnce(
+        createMockStream([{ type: GeminiEventType.Content, value: 'Resumed' }]),
+      );
+    await expect(
+      session.prompt({
+        sessionId: 'session-1',
+        prompt: [{ type: 'text', text: 'Original task' }],
+      }),
+    ).rejects.toThrow('terminated');
+    const failedCall = mockSendMessageStream.mock.calls[1];
+    expect(failedCall[0][0]).toHaveProperty('functionResponse');
+    await session.prompt({
+      sessionId: 'session-1',
+      prompt: [],
+      _meta: { 'gxde-ai-core/retry': true },
+    });
+    expect(mockChat.setHistory).toHaveBeenCalledWith(completedHistory);
+    expect(mockSendMessageStream.mock.calls[2][0]).toEqual(failedCall[0]);
+    expect(mockSendMessageStream.mock.calls[2][2]).toBe(failedCall[2]);
+    expect(mockToolRegistry.getTool).toHaveBeenCalledTimes(1);
+    await expect(
+      session.prompt({
+        sessionId: 'session-1',
+        prompt: [],
+        _meta: { 'gxde-ai-core/retry': true },
+      }),
+    ).rejects.toThrow('No interrupted model request');
+    expect(mockSendMessageStream).toHaveBeenCalledTimes(3);
   });
 
   it('should enable chat mode without changing the approval mode', () => {

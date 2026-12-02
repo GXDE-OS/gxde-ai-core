@@ -89,6 +89,11 @@ export class Session {
   }
 
   private pendingPrompt: AbortController | null = null;
+  private failedRequest?: {
+    parts: Part[];
+    history: ReturnType<GeminiChat['getHistoryTurns']>;
+    promptId: string;
+  };
   private commandHandler = new CommandHandler();
   private callIdCounter = 0;
   private currentModeId: acp.SessionModeId;
@@ -415,9 +420,21 @@ export class Session {
 
     await this.context.config.waitForMcpInit();
 
-    const promptId = Math.random().toString(16).slice(2);
-
-    const parts = await this.#resolvePrompt(params.prompt, pendingSend.signal);
+    const retry = params._meta?.['gxde-ai-core/retry'] === true;
+    const checkpoint = retry ? this.failedRequest : undefined;
+    if (retry && !checkpoint) {
+      throw new acp.RequestError(
+        -32602,
+        'No interrupted model request to retry.',
+      );
+    }
+    this.failedRequest = undefined;
+    if (checkpoint) this.chat.setHistory(structuredClone(checkpoint.history));
+    const promptId =
+      checkpoint?.promptId ?? Math.random().toString(16).slice(2);
+    const parts = checkpoint
+      ? structuredClone(checkpoint.parts)
+      : await this.#resolvePrompt(params.prompt, pendingSend.signal);
 
     // Command interception
     let commandText = '';
@@ -501,7 +518,7 @@ export class Session {
     });
 
     let currentParts: Part[] =
-      this.currentModeId === CHAT_MODE_ID
+      !checkpoint && this.currentModeId === CHAT_MODE_ID
         ? [...getChatEnvironmentContext(this.context.config), ...parts]
         : parts;
     let turnCount = 0;
@@ -535,6 +552,11 @@ export class Session {
           _meta: { 'gxde-ai-core/stream': { id: streamId, phase } },
         });
       await streamState('start');
+      const requestCheckpoint = {
+        parts: structuredClone(currentParts),
+        history: structuredClone(this.chat.getHistoryTurns()),
+        promptId,
+      };
 
       try {
         const responseStream = this.context.geminiClient.sendMessageStream(
@@ -658,6 +680,12 @@ export class Session {
           }
         }
       } catch (error) {
+        if (
+          !pendingSend.signal.aborted &&
+          !(error instanceof Error && error.name === 'AbortError')
+        ) {
+          this.failedRequest = requestCheckpoint;
+        }
         if (getErrorStatus(error) === 429) {
           throw new acp.RequestError(
             429,
@@ -693,6 +721,7 @@ export class Session {
         ) {
           // The stream ended with an empty response or malformed tool call.
           // Treat this as a graceful end to the model's turn rather than a crash.
+          this.failedRequest = undefined;
           return buildPromptResponse('end_turn');
         }
 
