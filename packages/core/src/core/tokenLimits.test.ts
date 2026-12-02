@@ -73,6 +73,43 @@ describe('tokenLimit', () => {
       ).toBe(32768);
     },
   );
+  it.each([
+    ['claude-opus-5-5', 1_000_000],
+    ['[pool]route|claude-opus-5-5-channel', 1_000_000],
+    ['vendor/claude-opus-5-5', 1_000_000],
+    ['route|CLAUDE-OPUS-5.5-thinking', 1_000_000],
+    ['claude-sonnet-4-6', 1_000_000],
+    ['claude-haiku-5-5', 1_000_000],
+    ['claude-opus-4-5-20251101', 200_000],
+    ['pool/claude-sonnet-4-5-route', 200_000],
+    ['claude-opus-5-50', 32768],
+    ['claude-opus-5-5-1', 32768],
+    ['notclaude-opus-5-5', 32768],
+    ['claude-opus-5-5fake', 32768],
+  ])(
+    'resolves known Claude identities in relay model %s',
+    (model, expected) => {
+      const account: ProviderAccount = {
+        id: 'relay',
+        name: 'Relay',
+        providerId: 'custom',
+        protocol: 'anthropic',
+        baseUrl: 'https://example.test',
+        model,
+        models: [{ id: model }],
+      };
+      expect(tokenLimit(model, account)).toBe(expected);
+      expect(
+        tokenLimit(model, {
+          ...account,
+          models: [{ id: model, contextWindowSize: 128000 }],
+        }),
+      ).toBe(128000);
+      expect(tokenLimit(model, { ...account, protocol: 'openai' })).toBe(
+        expected,
+      );
+    },
+  );
   it('should return the correct token limit for default models', () => {
     expect(tokenLimit(DEFAULT_GEMINI_MODEL)).toBe(1_048_576);
     expect(tokenLimit(DEFAULT_GEMINI_FLASH_MODEL)).toBe(1_048_576);

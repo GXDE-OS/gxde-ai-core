@@ -248,3 +248,11 @@ aliases default to 1,048,576 tokens and `mistral-large-2512` to 262,144,
 matching `/v1/models` checked on 2026-12-01. This avoids the generic
 32,768-token fallback inflating context usage percentages for existing Mistral
 accounts without explicit limits.
+
+Known Claude model versions also have built-in context defaults, including relay
+IDs with routing prefixes and suffixes. Opus 5.5 and the other documented 1M
+Claude models use 1,000,000 tokens; known older Claude 4 models use 200,000.
+Configured/discovered limits override these defaults to allow relay-specific
+limits. Unknown versions retain the generic fallback; model names sent to the
+provider are unchanged. Reviewed on 2026-12-01 against
+[Claude context windows](https://platform.claude.com/docs/en/build-with-claude/context-windows).

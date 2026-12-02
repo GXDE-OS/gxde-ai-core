@@ -329,6 +329,49 @@ describe('Session', () => {
     );
   });
 
+  it('reports the known context window for a Claude relay alias without explicit limits', async () => {
+    const model = '[pool]route|claude-opus-5-5-channel';
+    mockConfig.getModel.mockReturnValue(model);
+    mockConfig.getContentGeneratorConfig.mockReturnValue({
+      authType: AuthType.PROVIDER_ACCOUNT,
+      providerAccount: {
+        id: 'relay',
+        name: 'Relay',
+        providerId: 'custom',
+        protocol: 'anthropic',
+        baseUrl: 'https://example.test',
+        model,
+        models: [{ id: model }],
+      },
+    });
+    async function* relayUsageStream(): AsyncGenerator<ServerGeminiStreamEvent> {
+      yield {
+        type: GeminiEventType.Finished,
+        value: {
+          reason: FinishReason.STOP,
+          usageMetadata: {
+            promptTokenCount: 27000,
+            candidatesTokenCount: 250,
+            cachedContentTokenCount: 25000,
+          },
+        },
+      };
+    }
+    mockSendMessageStream.mockReturnValue(relayUsageStream());
+    await session.prompt({
+      sessionId: 'session-1',
+      prompt: [{ type: 'text', text: 'Hi' }],
+    });
+    expect(mockConnection.sessionUpdate).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      update: expect.objectContaining({
+        sessionUpdate: 'usage_update',
+        used: 27250,
+        size: 1_000_000,
+      }),
+    });
+  });
+
   it('should include standard ACP token usage in PromptResponse.usage and emit usage_update', async () => {
     async function* mockStreamWithUsage(): AsyncGenerator<ServerGeminiStreamEvent> {
       yield {
