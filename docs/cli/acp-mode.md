@@ -324,3 +324,28 @@ nonzero exit code is reported as a failed tool call. The model's error response
 also retains output, so both the UI and subsequent diagnosis can inspect it.
 Clients should render output as selectable text, never HTML, and allow shell
 calls without output to expand so their commands remain inspectable.
+
+### Reading an explicitly requested path outside the workspace
+
+Built-in `read_file`, `glob`, `grep_search`, `list_directory` and explicit
+`read_many_files` include paths request ACP read permission before their normal
+path validation when the requested file or directory is outside the workspace.
+For example, a session rooted at `Project Iteration 3` can request read access
+to `Project Iteration 2/app/src/test` and then copy those tests into its
+workspace.
+
+The permission dialog names the canonical path and scope. Approval grants read
+access to that file, or that directory and its descendants, for this session. It
+does not add a writable workspace root. Later native read/search calls reuse the
+grant. Mutating tools retain their normal path and approval checks. New sessions
+do not inherit these grants. The existing external attachment flow now accepts
+directories as well as files.
+
+A denial blocks retries of that path and its descendants for the current user
+turn, including a denied external attachment. A subsequent user prompt can
+request permission again. Cancellation never creates a grant. Internal workspace
+and project-temp protections are not converted into external path permissions.
+
+This flow does not change filesystem MCP servers' independent allowed-directory
+lists or grant shell access. Use the built-in tools for the approved source
+path; an MCP server may still reject it under that server's own configuration.

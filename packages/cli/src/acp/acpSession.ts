@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { authorizeExternalRead } from './externalReadAccess.js';
 import {
   UsageLedger,
   type ApprovalMode,
@@ -22,6 +23,7 @@ import {
   ToolCallEvent,
   debugLogger,
   ReadManyFilesTool,
+  LS_TOOL_NAME,
   partListUnionToString,
   type AgentLoopContext,
   updatePolicy,
@@ -88,6 +90,7 @@ export class Session {
     return this.billing.snapshot();
   }
 
+  private readonly deniedExternalReads = new Set<string>();
   private pendingPrompt: AbortController | null = null;
   private failedRequest?: {
     parts: Part[];
@@ -413,6 +416,7 @@ export class Session {
     await this.context.config.waitForMcpInit();
 
     const retry = params._meta?.['gxde-ai-core/retry'] === true;
+    if (!retry) this.deniedExternalReads.clear();
     const checkpoint = retry ? this.failedRequest : undefined;
     if (retry && !checkpoint) {
       throw new acp.RequestError(
@@ -853,6 +857,18 @@ export class Session {
     }
 
     try {
+      if (!(tool instanceof DiscoveredMCPTool)) {
+        await authorizeExternalRead(
+          fc.name,
+          args,
+          this.context.config,
+          this.connection,
+          this.id,
+          callId,
+          abortSignal,
+          this.deniedExternalReads,
+        );
+      }
       const invocation = tool.build(args);
 
       const displayTitle =
@@ -1277,6 +1293,22 @@ export class Session {
       ) {
         try {
           const stats = await fs.stat(absolutePath);
+          if (stats.isDirectory()) {
+            await authorizeExternalRead(
+              LS_TOOL_NAME,
+              { dir_path: absolutePath },
+              this.context.config,
+              this.connection,
+              this.id,
+              `resolve-directory-${randomUUID()}`,
+              abortSignal,
+              this.deniedExternalReads,
+            );
+            validationError = this.context.config.validatePathAccess(
+              absolutePath,
+              'read',
+            );
+          }
           if (stats.isFile()) {
             const syntheticCallId = `resolve-prompt-${pathName}-${randomUUID()}`;
             const params = {
@@ -1328,6 +1360,7 @@ export class Session {
                 .addReadOnlyPath(absolutePath);
               validationError = null;
             } else {
+              this.deniedExternalReads.add(await fs.realpath(absolutePath));
               this.debug(
                 `Direct read authorization denied for absolute path ${pathName}`,
               );
