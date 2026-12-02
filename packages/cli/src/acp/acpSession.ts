@@ -570,7 +570,7 @@ export class Session {
             case GeminiEventType.Finished: {
               const usage = event.value.usageMetadata;
               if (usage) {
-                const billingRequest = this.billing.record(
+                const billingRequest = await this.billing.recordAsync(
                   randomUUID(),
                   turnModelId,
                   usage,

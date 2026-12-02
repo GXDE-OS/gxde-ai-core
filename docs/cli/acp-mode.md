@@ -206,18 +206,39 @@ into one amount. The legacy request-cost metadata remains available.
 Reported provider charges take precedence. Otherwise, model metadata can supply
 a `pricing` object with `currency`, `input`, `output`, and optional `cachedRead`
 and `cachedWrite` rates per million tokens. Unspecified cache rates use the
-input rate. Official DeepSeek endpoints have built-in Flash/Pro estimates,
-including cache reads and Beijing peak/off-peak periods. These rates were
-reviewed on 2026-11-30, with 2026–2027 holiday schedules. Later years use the
-weekday schedule until their holidays are added. Pricing is maintained in
-`packages/core/src/billing/pricing.ts`. Official Mistral Large 4 endpoints also
-have built-in USD estimates (input $0.70, cached input $0.07, output $2.10 per
-million tokens), including `mistral-large-latest`, `mistral-large-4` and
-`mistral-large-4-0`. These standard global rates and the latest alias were
-reviewed on 2026-12-01; configured prices override the defaults. Other Mistral
-models require configured prices.
-[Mistral pricing](https://docs.mistral.ai/inference/pricing?currency=usd).
-[DeepSeek pricing](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/).
+input rate. ACP billing fetches official prices on demand for direct DeepSeek
+and Mistral endpoints, using the DeepSeek Markdown price table and the
+structured model/pricing JSON embedded in Mistral's official documentation. No
+credentials or prompts are sent to documentation sites. Only validated token
+prices with explicit currency/units are accepted; successful refreshes replace
+the model and alias catalog. Relay accounts retain their own configured/reported
+pricing.
+
+Prices are cached in memory and under the active Core home directory's
+`cache/pricing/` for five minutes, shared across sessions/process restarts.
+Concurrent refreshes are deduplicated in-process. Downloads time out after five
+seconds; failures retry after thirty seconds. Expired validated caches remain
+usable with `stale: true`. If there is no validated cache, dated built-in
+snapshots provide a last-resort estimate, also explicitly marked stale. A
+removed model in a successfully refreshed catalog is left unpriced, rather than
+silently using its previous rate. No price-fetch failure aborts the model
+response.
+
+Estimated `charge.pricing` persists the rates actually used (`currency`,
+`input`, `output`, optional cache rates) and their provenance: `origin`
+(`official`, `cache`, `builtin`, `configured`), `url`, `retrievedAt` or `asOf`,
+and `stale`. Historical request amounts never change when prices refresh. AI See
+shows source and date in the usage tooltip and labels estimates made with older
+rates. DeepSeek peak/off-peak prices are independently read from the official
+table and selected at request time using Beijing time and the 2026–2027 holiday
+schedules. Changed time-band policies are rejected rather than guessed; later
+years retain the weekday schedule until holiday definitions are maintained.
+
+The synchronous `UsageLedger.record` API retains built-in estimation for callers
+that explicitly need an offline ledger; ACP uses `recordAsync` for live pricing.
+Built-in snapshots are maintained in `packages/core/src/billing/pricing.ts`.
+[Mistral pricing](https://docs.mistral.ai/inference/pricing?currency=usd),
+[DeepSeek pricing](https://api-docs.deepseek.com/zh-cn/quick_start/pricing.md).
 
 The query returns the current ACP session's in-memory ledger. Clients retain
 request records to preserve totals across process restarts. Older histories

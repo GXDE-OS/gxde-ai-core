@@ -5,6 +5,11 @@
  */
 import type { ProviderAccount } from '../providers/types.js';
 import { resolveModelPricing } from './pricing.js';
+import {
+  officialPricing,
+  type PricingQuote,
+  type PricingProvenance,
+} from './livePricing.js';
 
 export interface ModelPricing {
   currency: string;
@@ -19,6 +24,7 @@ export interface BillingCharge {
   amount: number;
   currency: string;
   source: 'reported' | 'estimated';
+  pricing?: ModelPricing & PricingProvenance;
 }
 
 export interface BillableUsage {
@@ -50,12 +56,40 @@ const validCount = (value: unknown): value is number =>
 export class UsageLedger {
   private readonly requests = new Map<string, BillingRequest>();
 
+  async recordAsync(
+    id: string,
+    model: string,
+    usage: BillableUsage,
+    account?: ProviderAccount,
+    at = new Date(),
+  ): Promise<BillingRequest> {
+    if (
+      this.requests.has(id) ||
+      (usage.requestCost &&
+        Number.isFinite(usage.requestCost.amount) &&
+        usage.requestCost.amount >= 0 &&
+        /^[A-Z]{3}$/.test(usage.requestCost.currency)) ||
+      !validCount(usage.promptTokenCount) ||
+      !validCount(usage.candidatesTokenCount)
+    )
+      return this.record(id, model, usage, account, at);
+    return this.record(
+      id,
+      model,
+      usage,
+      account,
+      at,
+      await officialPricing.quote(account, model, at),
+    );
+  }
+
   record(
     id: string,
     model: string,
     usage: BillableUsage,
     account?: ProviderAccount,
     at = new Date(),
+    quote?: PricingQuote | null,
   ): BillingRequest {
     const previous = this.requests.get(id);
     if (previous) return structuredClone(previous);
@@ -95,7 +129,10 @@ export class UsageLedger {
       validCount(usage.promptTokenCount) &&
       validCount(usage.candidatesTokenCount)
     ) {
-      const pricing = resolveModelPricing(account, model, at);
+      const pricing =
+        quote === undefined
+          ? resolveModelPricing(account, model, at)
+          : quote?.rates;
       if (pricing) {
         const amount =
           ((input - cachedRead - cachedWrite) * pricing.input +
@@ -108,6 +145,9 @@ export class UsageLedger {
             amount,
             currency: pricing.currency,
             source: 'estimated',
+            ...(quote
+              ? { pricing: { ...quote.rates, ...quote.provenance } }
+              : {}),
           };
       }
     }

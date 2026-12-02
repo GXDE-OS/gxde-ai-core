@@ -70,18 +70,7 @@ export function resolveModelPricing(
     'deepseek-v4-flash-vision-exp',
   ].includes(model);
   if (!flash && model !== 'deepseek-v4-pro') return undefined;
-  const beijing = new Date(at.getTime() + 8 * 60 * 60 * 1000);
-  const day = beijing.getUTCDay();
-  const minutes = beijing.getUTCHours() * 60 + beijing.getUTCMinutes();
-  const date = beijing.toISOString().slice(5, 10);
-  const holiday = holidays[beijing.getUTCFullYear()]?.some(
-    ([start, end]) => date >= start && date <= end,
-  );
-  const peak =
-    day >= 1 &&
-    day <= 5 &&
-    !holiday &&
-    ((minutes >= 540 && minutes < 720) || (minutes >= 840 && minutes < 1080));
+  const peak = isDeepSeekPeak(at);
   const factor = peak ? 1 : 0.5;
   return {
     currency: 'CNY',
@@ -89,4 +78,20 @@ export function resolveModelPricing(
     cachedRead: (flash ? 0.04 : 0.3) * factor,
     output: (flash ? 8 : 27) * factor,
   };
+}
+
+export function isDeepSeekPeak(at: Date): boolean {
+  const beijing = new Date(at.getTime() + 8 * 60 * 60 * 1000);
+  const day = beijing.getUTCDay();
+  const minutes = beijing.getUTCHours() * 60 + beijing.getUTCMinutes();
+  const date = beijing.toISOString().slice(5, 10);
+  const holiday = holidays[beijing.getUTCFullYear()]?.some(
+    ([start, end]) => date >= start && date <= end,
+  );
+  return (
+    day >= 1 &&
+    day <= 5 &&
+    !holiday &&
+    ((minutes >= 540 && minutes < 720) || (minutes >= 840 && minutes < 1080))
+  );
 }
