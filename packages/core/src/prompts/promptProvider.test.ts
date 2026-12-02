@@ -27,6 +27,10 @@ import type { MessageBus } from '../confirmation-bus/message-bus.js';
 import type { ToolRegistry } from '../tools/tool-registry.js';
 import { getLanguagePreferencePrompt } from '../utils/languagePreference.js';
 
+vi.mock('../utils/languagePreference.js', () => ({
+  getLanguagePreferencePrompt: vi.fn(),
+}));
+
 vi.mock('../tools/memoryTool.js', async (importOriginal) => {
   const actual = await importOriginal();
   return {
@@ -96,6 +100,50 @@ describe('PromptProvider', () => {
 
   afterEach(() => {
     vi.unstubAllEnvs();
+  });
+
+  describe('implementation progress policy', () => {
+    it.each([
+      PREVIEW_GEMINI_MODEL,
+      DEFAULT_GEMINI_MODEL,
+      '[hm]u|claude-opus-5-5-Maxcc',
+      'deepseek-flash',
+    ])(
+      'keeps optional environment setup from blocking implementation for %s',
+      (model) => {
+        vi.mocked(mockConfig.getActiveModel).mockReturnValue(model);
+        vi.mocked(mockConfig.getApprovalMode).mockReturnValue(
+          ApprovalMode.DEFAULT,
+        );
+        const prompt = new PromptProvider().getCoreSystemPrompt(mockConfig);
+        expect(prompt).toContain('## Implementation Progress');
+        expect(prompt).toContain('smallest coherent, reversible change');
+        expect(prompt).toContain(
+          'two unsuccessful attempts at optional validation setup',
+        );
+        expect(prompt).toContain(
+          'Distinguish implementation blockers from validation blockers',
+        );
+        expect(prompt).toContain('Never report an unrun check as passed');
+        expect(prompt).not.toContain(
+          'Prioritize comprehensive validation above all else',
+        );
+        expect(prompt).not.toContain('validate all assumptions');
+      },
+    );
+
+    it.each([PREVIEW_GEMINI_MODEL, DEFAULT_GEMINI_MODEL])(
+      'preserves Plan Mode restrictions for %s',
+      (model) => {
+        vi.mocked(mockConfig.getActiveModel).mockReturnValue(model);
+        vi.mocked(mockConfig.getApprovalMode).mockReturnValue(
+          ApprovalMode.PLAN,
+        );
+        const prompt = new PromptProvider().getCoreSystemPrompt(mockConfig);
+        expect(prompt).not.toContain('## Implementation Progress');
+        expect(prompt).toMatch(/read-only/i);
+      },
+    );
   });
 
   it('directs network and empty-result failures to the available DashScope tool', () => {

@@ -30,6 +30,10 @@ import type { CallableTool } from '@google/genai';
 import type { MessageBus } from '../confirmation-bus/message-bus.js';
 
 // Mock tool names if they are dynamically generated or complex
+vi.mock('../utils/languagePreference.js', () => ({
+  getLanguagePreferencePrompt: vi.fn(),
+}));
+
 vi.mock('../tools/ls', () => ({ LSTool: { Name: 'list_directory' } }));
 vi.mock('../tools/edit', () => ({ EditTool: { Name: 'replace' } }));
 vi.mock('../tools/glob', () => ({ GlobTool: { Name: 'glob' } }));
@@ -440,7 +444,7 @@ describe('Core System Prompt (prompts.ts)', () => {
     expect(prompt).not.toContain('`grep_search`');
     expect(prompt).not.toContain('`glob`');
     expect(prompt).toContain(
-      'Use search tools extensively to understand file structures, existing code patterns, and conventions.',
+      'Use focused searches to locate the affected files, existing code patterns, and conventions.',
     );
   });
 
@@ -501,14 +505,14 @@ describe('Core System Prompt (prompts.ts)', () => {
           `Utilize specialized sub-agents (e.g., \`codebase_investigator\`) as the primary mechanism for initial discovery`,
         );
         expect(prompt).not.toContain(
-          'Use `grep_search` and `glob` search tools extensively',
+          'Use `grep_search` and `glob` search tools in parallel when independent',
         );
       } else {
         expect(prompt).not.toContain(
           `Utilize specialized sub-agents (e.g., \`codebase_investigator\`) as the primary mechanism for initial discovery`,
         );
         expect(prompt).toContain(
-          'Use `grep_search` and `glob` search tools extensively',
+          'Use `grep_search` and `glob` search tools in parallel when independent',
         );
       }
       expect(prompt).toMatchSnapshot();

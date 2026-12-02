@@ -20,6 +20,24 @@ project-specific behavior or create a customized persona.
 > it, and then selectively modify or replace it (see
 > [“Export the default prompt”](#export-the-default-prompt-recommended)).
 
+## Built-in implementation workflow
+
+The default modern and legacy prompts share an implementation progress policy.
+For authorized coding tasks, once the relevant requirements and affected files
+are understood, the agent should make a small coherent change and validate it.
+Missing integration services, emulators or dependency runtimes are tracked as
+verification blockers while independent implementation continues. After two
+unsuccessful attempts at optional validation setup, the agent should record the
+blocker and return to implementation instead of repeatedly preparing the
+verification environment. Explicit environment-provisioning tasks and genuine
+implementation blockers still justify further setup.
+
+Applicable checks remain required; unavailable checks must be reported rather
+than represented as passed. This is model guidance, not a forced-edit timer or a
+runtime guarantee. It does not authorize changes during analysis-only requests
+or Plan Mode. Custom system prompt files replace this policy along with the
+other built-in instructions.
+
 ## How to enable
 
 You can set the environment variable temporarily in your shell, or persist it

@@ -12,6 +12,10 @@ import type { AgentDefinition } from '../agents/types.js';
 import * as toolNames from '../tools/tool-names.js';
 import type { ToolRegistry } from '../tools/tool-registry.js';
 
+vi.mock('../utils/languagePreference.js', () => ({
+  getLanguagePreferencePrompt: vi.fn(),
+}));
+
 vi.mock('node:fs');
 vi.mock('../utils/gitUtils', () => ({
   isGitRepository: vi.fn().mockReturnValue(false),
