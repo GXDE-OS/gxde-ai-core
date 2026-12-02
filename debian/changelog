@@ -1,3 +1,12 @@
+gxde-ai-core (1.0.1-beta4) unstable; urgency=medium
+
+  * 继续改进API计费统计模块，新增Mistral计费支持
+  * 从OpenCode移植PDF处理模块
+  * 修改重试功能，不从上一条prompt start over，而是就地重试
+  * 优化内部prompt，解决响应时间过长的问题
+
+ -- CharOfString <root@charofstring.cc>  Wed, 02 Dec 2026 04:52:34 -0600
+
 gxde-ai-core (1.0.1-beta3) unstable; urgency=medium
 
   * 继续改进API计费统计模块，新增Mistral计费支持
