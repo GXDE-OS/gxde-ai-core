@@ -745,6 +745,40 @@ describe('Turn', () => {
       ]);
     });
 
+    it('discards partial tool requests and response text on retry', async () => {
+      mockSendMessageStream.mockResolvedValue(
+        (async function* () {
+          yield {
+            type: StreamEventType.CHUNK,
+            value: {
+              text: 'Discard me',
+              functionCalls: [{ id: 'same-call', name: 'old_tool', args: {} }],
+              candidates: [{ content: { parts: [{ text: 'Discard me' }] } }],
+            },
+          };
+          yield { type: StreamEventType.RETRY };
+          yield {
+            type: StreamEventType.CHUNK,
+            value: {
+              text: 'Recovered',
+              functionCalls: [{ id: 'same-call', name: 'new_tool', args: {} }],
+              candidates: [{ content: { parts: [{ text: 'Recovered' }] } }],
+            },
+          };
+        })(),
+      );
+      for await (const _event of turn.run(
+        { model: 'gemini' },
+        [],
+        new AbortController().signal,
+      )) {
+        // Consume both attempts; only the successful pending call can be executed.
+      }
+      expect(turn.pendingToolCalls).toHaveLength(1);
+      expect(turn.pendingToolCalls[0].name).toBe('new_tool');
+      expect(turn.getResponseText()).toBe('Recovered');
+    });
+
     it.each([
       {
         description: 'should yield content events with traceId',

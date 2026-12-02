@@ -473,7 +473,10 @@ describe('provider protocol adapter', () => {
         'key',
         () => 'chat',
       ).generateContent({ model: 'chat', contents: 'hi' }),
-    ).rejects.toThrow('before a completion marker');
+    ).rejects.toMatchObject({
+      code: 'ERR_STREAM_PREMATURE_CLOSE',
+      message: expect.stringContaining('before a completion marker'),
+    });
   });
 
   it('reports HTTP status without exposing echoed API keys', async () => {

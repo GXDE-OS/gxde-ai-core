@@ -304,6 +304,11 @@ export class Turn {
 
         // Handle the new RETRY event
         if (streamEvent.type === 'retry') {
+          this.pendingToolCalls.length = 0;
+          this.debugResponses = [];
+          this.pendingCitations.clear();
+          this.cachedResponseText = undefined;
+          this.finishReason = undefined;
           yield { type: GeminiEventType.Retry };
           continue; // Skip to the next event in the stream
         }

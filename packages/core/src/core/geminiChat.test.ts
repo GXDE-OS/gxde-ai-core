@@ -3661,71 +3661,120 @@ describe('GeminiChat', () => {
     });
   });
 
-  it('should discard valid partial content from a failed attempt upon retry', async () => {
-    // Mock the stream to fail on the first attempt after yielding some valid content.
-    vi.mocked(mockContentGenerator.generateContentStream)
-      .mockImplementationOnce(async () =>
-        // First attempt: yields one valid chunk, then one invalid chunk
+  it('bounds retries when the socket keeps terminating', async () => {
+    const terminated = new TypeError('terminated', {
+      cause: Object.assign(new Error('socket closed'), {
+        code: 'UND_ERR_SOCKET',
+      }),
+    });
+    vi.mocked(mockContentGenerator.generateContentStream).mockImplementation(
+      async () =>
         (async function* () {
           yield {
-            candidates: [
-              {
-                content: {
-                  parts: [{ text: 'This valid part should be discarded' }],
-                },
-              },
-            ],
+            candidates: [{ content: { parts: [{ text: 'partial' }] } }],
           } as unknown as GenerateContentResponse;
-          yield {
-            candidates: [{ content: { parts: [{ text: '' }] } }], // Invalid chunk triggers retry
-          } as unknown as GenerateContentResponse;
+          throw terminated;
         })(),
-      )
-      .mockImplementationOnce(async () =>
-        // Second attempt (the retry): succeeds
-        (async function* () {
-          yield {
-            candidates: [
-              {
-                content: {
-                  parts: [{ text: 'Successful final response' }],
-                },
-                finishReason: 'STOP',
-              },
-            ],
-          } as unknown as GenerateContentResponse;
-        })(),
-      );
-
-    // Send a message and consume the stream
+    );
     const stream = await chat.sendMessageStream(
       { model: 'gemini-2.0-flash' },
       'test message',
-      'prompt-id-discard-test',
+      'prompt-id-terminated',
       new AbortController().signal,
       LlmRole.MAIN,
     );
-    const events: StreamEvent[] = [];
-    for await (const event of stream) {
-      events.push(event);
-    }
-
-    // Check that a retry happened
-    expect(mockContentGenerator.generateContentStream).toHaveBeenCalledTimes(2);
-    expect(events.some((e) => e.type === StreamEventType.RETRY)).toBe(true);
-
-    // Check the final recorded history
-    const history = chat.getHistory();
-    expect(history.length).toBe(2); // user turn + final model turn
-
-    const modelTurn = history[1];
-    // The model turn should only contain the text from the successful attempt
-    expect(modelTurn.parts![0].text).toBe('Successful final response');
-    // It should NOT contain any text from the failed attempt
-    expect(modelTurn.parts![0].text).not.toContain(
-      'This valid part should be discarded',
+    let retries = 0;
+    await expect(
+      (async () => {
+        for await (const event of stream) {
+          if (event.type === StreamEventType.RETRY) retries++;
+        }
+      })(),
+    ).rejects.toBe(terminated);
+    expect(mockContentGenerator.generateContentStream).toHaveBeenCalledTimes(4);
+    expect(retries).toBe(3);
+    expect(chat.getHistory().some((message) => message.role === 'model')).toBe(
+      false,
     );
   });
+
+  it.each(['invalid response', 'socket closed'])(
+    'should discard partial content after %s and retry',
+    async (failure) => {
+      // Mock the stream to fail on the first attempt after yielding some valid content.
+      vi.mocked(mockContentGenerator.generateContentStream)
+        .mockImplementationOnce(async () =>
+          // First attempt: yields one valid chunk, then one invalid chunk
+          (async function* () {
+            yield {
+              candidates: [
+                {
+                  content: {
+                    parts: [{ text: 'This valid part should be discarded' }],
+                  },
+                },
+              ],
+            } as unknown as GenerateContentResponse;
+            if (failure === 'socket closed') {
+              throw new TypeError('terminated', {
+                cause: Object.assign(new Error('socket closed'), {
+                  code: 'UND_ERR_SOCKET',
+                }),
+              });
+            }
+            yield {
+              candidates: [{ content: { parts: [{ text: '' }] } }], // Invalid chunk triggers retry
+            } as unknown as GenerateContentResponse;
+          })(),
+        )
+        .mockImplementationOnce(async () =>
+          // Second attempt (the retry): succeeds
+          (async function* () {
+            yield {
+              candidates: [
+                {
+                  content: {
+                    parts: [{ text: 'Successful final response' }],
+                  },
+                  finishReason: 'STOP',
+                },
+              ],
+            } as unknown as GenerateContentResponse;
+          })(),
+        );
+
+      // Send a message and consume the stream
+      const stream = await chat.sendMessageStream(
+        { model: 'gemini-2.0-flash' },
+        'test message',
+        'prompt-id-discard-test',
+        new AbortController().signal,
+        LlmRole.MAIN,
+      );
+      const events: StreamEvent[] = [];
+      for await (const event of stream) {
+        events.push(event);
+      }
+
+      // Check that a retry happened
+      expect(mockContentGenerator.generateContentStream).toHaveBeenCalledTimes(
+        2,
+      );
+      expect(events.some((e) => e.type === StreamEventType.RETRY)).toBe(true);
+
+      // Check the final recorded history
+      const history = chat.getHistory();
+      expect(history.length).toBe(2); // user turn + final model turn
+
+      const modelTurn = history[1];
+      // The model turn should only contain the text from the successful attempt
+      expect(modelTurn.parts![0].text).toBe('Successful final response');
+      // It should NOT contain any text from the failed attempt
+      expect(modelTurn.parts![0].text).not.toContain(
+        'This valid part should be discarded',
+      );
+    },
+  );
 
   describe('stripThoughtsFromHistory', () => {
     it('should strip thought signatures', () => {

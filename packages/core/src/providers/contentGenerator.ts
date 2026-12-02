@@ -794,8 +794,9 @@ export class ProviderContentGenerator implements ContentGenerator {
           inputTokens = uncachedTokens + cachedTokens + cacheWriteTokens;
         }
 
-        if (event.usage)
-          {outputTokens = event.usage.output_tokens ?? outputTokens;}
+        if (event.usage) {
+          outputTokens = event.usage.output_tokens ?? outputTokens;
+        }
 
         if (event.content_block?.type === 'tool_use') {
           const call = {
@@ -906,8 +907,11 @@ export class ProviderContentGenerator implements ContentGenerator {
     }
 
     if (!finish) {
-      throw new Error(
-        'Provider stream ended before a completion marker. Please retry.',
+      throw Object.assign(
+        new Error(
+          'Provider stream ended before a completion marker. Please retry.',
+        ),
+        { code: 'ERR_STREAM_PREMATURE_CLOSE' },
       );
     }
 

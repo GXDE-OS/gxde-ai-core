@@ -527,6 +527,14 @@ export class Session {
       let turnOutputTokens = 0;
       let turnCachedTokens = 0;
       let turnThoughtTokens = 0;
+      const streamId = randomUUID();
+      const streamState = async (phase: 'start' | 'retry') =>
+        this.sendUpdate({
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: '' },
+          _meta: { 'gxde-ai-core/stream': { id: streamId, phase } },
+        });
+      await streamState('start');
 
       try {
         const responseStream = this.context.geminiClient.sendMessageStream(
@@ -541,6 +549,15 @@ export class Session {
           }
 
           switch (event.type) {
+            case GeminiEventType.Retry:
+              toolCallRequests.length = 0;
+              turnInputTokens =
+                turnOutputTokens =
+                turnCachedTokens =
+                turnThoughtTokens =
+                  0;
+              await streamState('retry');
+              break;
             case GeminiEventType.Content: {
               const content: acp.ContentBlock = {
                 type: 'text',

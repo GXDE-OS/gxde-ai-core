@@ -260,6 +260,54 @@ describe('Session', () => {
     expect(result).toMatchObject({ stopReason: 'end_turn' });
   });
 
+  it('rolls back an interrupted attempt before executing tool requests', async () => {
+    mockSendMessageStream.mockReturnValue(
+      createMockStream([
+        { type: GeminiEventType.Content, value: 'Discard partial text' },
+        {
+          type: GeminiEventType.ToolCallRequest,
+          value: {
+            callId: 'discarded-call',
+            name: 'test_tool',
+            args: {},
+            isClientInitiated: false,
+            prompt_id: 'prompt-1',
+          },
+        },
+        { type: GeminiEventType.Retry },
+        { type: GeminiEventType.Content, value: 'Recovered response' },
+      ]),
+    );
+    const result = await session.prompt({
+      sessionId: 'session-1',
+      prompt: [{ type: 'text', text: 'Hi' }],
+    });
+    expect(result.stopReason).toBe('end_turn');
+    expect(mockToolRegistry.getTool).not.toHaveBeenCalled();
+    const updates = vi
+      .mocked(mockConnection.sessionUpdate)
+      .mock.calls.map(([params]) => params.update);
+    const checkpoints = updates.filter(
+      (update) => update._meta?.['gxde-ai-core/stream'],
+    );
+    expect(checkpoints).toHaveLength(2);
+    const start = checkpoints[0]._meta!['gxde-ai-core/stream'] as {
+      id: string;
+      phase: string;
+    };
+    expect(start).toEqual({ id: expect.any(String), phase: 'start' });
+    expect(checkpoints[1]._meta!['gxde-ai-core/stream']).toEqual({
+      id: start.id,
+      phase: 'retry',
+    });
+    expect(updates).toContainEqual(
+      expect.objectContaining({
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Recovered response' },
+      }),
+    );
+  });
+
   it('should enable chat mode without changing the approval mode', () => {
     expect(session.setMode('chat')).toEqual({});
 

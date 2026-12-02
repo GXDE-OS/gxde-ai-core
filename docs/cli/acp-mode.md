@@ -285,3 +285,19 @@ Configured/discovered limits override these defaults to allow relay-specific
 limits. Unknown versions retain the generic fallback; model names sent to the
 provider are unchanged. Reviewed on 2026-12-01 against
 [Claude context windows](https://platform.claude.com/docs/en/build-with-claude/context-windows).
+
+### Interrupted model streams
+
+Transient socket failures (including Undici `UND_ERR_SOCKET` /
+`TypeError: terminated`) and streams ending before a completion marker use the
+existing bounded model-request retry policy. Cancellation is not retried. A
+retry replaces only the incomplete model response; completed tool rounds are not
+re-executed.
+
+Before each model request, Core sends an empty `agent_message_chunk` with
+`_meta["gxde-ai-core/stream"] = { "id": "<request UUID>", "phase": "start" }`.
+Clients can snapshot the current assistant response. Before a retry of that
+request, the same metadata is sent with `phase: "retry"`; clients restore that
+snapshot before appending replacement chunks. Tool requests and per-attempt
+usage are also cleared on retry. Clients that ignore this optional metadata
+remain protocol compatible.

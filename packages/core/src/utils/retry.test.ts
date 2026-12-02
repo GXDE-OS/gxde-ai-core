@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { ApiError } from '@google/genai';
 import { AuthType } from '../core/contentGenerator.js';
 import { type HttpError, ModelNotFoundError } from './httpErrors.js';
-import { retryWithBackoff } from './retry.js';
+import { isRetryableError, retryWithBackoff } from './retry.js';
 import { setSimulate429 } from './testUtils.js';
 import { debugLogger } from './debugLogger.js';
 import {
@@ -1101,5 +1101,39 @@ describe('retryWithBackoff', () => {
       expect(onValidationRequired).toHaveBeenCalledTimes(3);
       expect(fn).toHaveBeenCalledTimes(4);
     });
+  });
+});
+
+describe('interrupted model streams', () => {
+  it('retries Undici socket failures through nested causes', () => {
+    const socket = Object.assign(new Error('socket closed'), {
+      code: 'UND_ERR_SOCKET',
+    });
+    expect(
+      isRetryableError(new TypeError('terminated', { cause: socket })),
+    ).toBe(true);
+    expect(
+      isRetryableError(
+        new Error('wrapper', {
+          cause: new TypeError('terminated', { cause: socket }),
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it('retries premature EOF and narrowly recognizes bare fetch termination', () => {
+    expect(
+      isRetryableError(
+        Object.assign(new Error('incomplete'), {
+          code: 'ERR_STREAM_PREMATURE_CLOSE',
+        }),
+      ),
+    ).toBe(true);
+    expect(isRetryableError(new TypeError('terminated'), true)).toBe(true);
+    expect(isRetryableError(new TypeError('terminated'), false)).toBe(false);
+    expect(isRetryableError(new Error('terminated'), true)).toBe(false);
+    expect(
+      isRetryableError(new DOMException('Aborted', 'AbortError'), true),
+    ).toBe(false);
   });
 });

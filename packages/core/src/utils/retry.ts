@@ -57,6 +57,7 @@ const RETRYABLE_NETWORK_CODES = [
   'EPROTO', // Generic protocol error (often SSL-related)
   'UND_ERR_HEADERS_TIMEOUT',
   'UND_ERR_BODY_TIMEOUT',
+  'UND_ERR_SOCKET',
   'UND_ERR_CONNECT_TIMEOUT',
   'ERR_STREAM_PREMATURE_CLOSE',
 ];
@@ -182,7 +183,8 @@ export function isRetryableError(
     // Check for generic fetch failed message or incomplete JSON segment (common stream error)
     if (
       lowerMessage.includes(FETCH_FAILED_MESSAGE) ||
-      lowerMessage.includes(INCOMPLETE_JSON_MESSAGE)
+      lowerMessage.includes(INCOMPLETE_JSON_MESSAGE) ||
+      (error instanceof TypeError && lowerMessage === 'terminated')
     ) {
       return true;
     }
