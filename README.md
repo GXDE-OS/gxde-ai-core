@@ -382,3 +382,10 @@ Please utilize the issue section to contact me.
 [JQuery.com]:
   https://img.shields.io/badge/jQuery-0769AD?style=plastic&logo=jquery&logoColor=white
 [JQuery-url]: https://jquery.com
+
+## Conversation and workspace rewind
+
+ACP clients can edit or rewind Code history together with recorded tool file
+changes, using a persistent per-conversation journal and conflict checks that
+preserve the user Git index. History-only rewind is also supported. See
+[history rewind](docs/tools/history-rewind.md) for the protocol and scope.

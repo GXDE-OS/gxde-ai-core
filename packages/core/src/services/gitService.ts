@@ -226,6 +226,62 @@ export class GitService {
     });
   }
 
+  /** Reverse only recorded tool patches, leaving the user's repository/index alone. */
+  async reverseFileSnapshots(
+    snapshots: Array<{ before: string; after: string }>,
+  ): Promise<string[]> {
+    const temporary = await fs.mkdtemp(
+      path.join(this.getHistoryDir(), 'rewind-'),
+    );
+    try {
+      const current = await this.createFileSnapshot(
+        'Before conversation rewind',
+      );
+      const index = path.join(temporary, 'index');
+      const staged = this.shadowGitRepository.env('GIT_INDEX_FILE', index);
+      await staged.raw(['read-tree', current]);
+      for (const [i, snapshot] of [...snapshots].reverse().entries()) {
+        const patch = await this.shadowGitRepository.diff([
+          '--binary',
+          snapshot.before,
+          snapshot.after,
+        ]);
+        if (!patch) continue;
+        const file = path.join(temporary, `${i}.patch`);
+        await fs.writeFile(file, patch);
+        try {
+          await staged.raw([
+            'apply',
+            '--cached',
+            '--reverse',
+            '--whitespace=nowarn',
+            file,
+          ]);
+        } catch {
+          throw new Error(
+            'File changes conflict with later edits. No files were reverted.',
+          );
+        }
+      }
+      const patch = await staged.diff(['--cached', '--binary', current]);
+      const files = (
+        await staged.diff(['--cached', '--name-only', '-z', current])
+      )
+        .split('\0')
+        .filter(Boolean);
+      if (patch) {
+        const file = path.join(temporary, 'restore.patch');
+        await fs.writeFile(file, patch);
+        const repo = this.shadowGitRepository;
+        await repo.raw(['apply', '--check', '--whitespace=nowarn', file]);
+        await repo.raw(['apply', '--whitespace=nowarn', file]);
+      }
+      return files;
+    } finally {
+      await fs.rm(temporary, { recursive: true, force: true });
+    }
+  }
+
   async restoreProjectFromSnapshot(commitHash: string): Promise<void> {
     const repo = this.shadowGitRepository;
     await repo.raw(['restore', '--source', commitHash, '.']);

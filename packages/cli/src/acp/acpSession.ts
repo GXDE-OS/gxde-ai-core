@@ -8,6 +8,7 @@
 import { authorizeExternalRead } from './externalReadAccess.js';
 import {
   UsageLedger,
+  WorkspaceRewind,
   type ApprovalMode,
   type ConversationRecord,
   type ThoughtSummary,
@@ -90,6 +91,7 @@ export class Session {
     return this.billing.snapshot();
   }
 
+  private rewindTurn?: { journal: WorkspaceRewind; id: string; turn: number };
   private readonly deniedExternalReads = new Set<string>();
   private pendingPrompt: AbortController | null = null;
   private failedRequest?: {
@@ -409,6 +411,40 @@ export class Session {
   }
 
   async prompt(params: acp.PromptRequest): Promise<acp.PromptResponse> {
+    const meta = params._meta?.['gxde-ai-core/history'];
+    if (meta === undefined) return this.promptInternal(params);
+    const parsed = z
+      .object({
+        conversationId: z.string().min(1),
+        messageIndex: z.number().int().nonnegative(),
+      })
+      .safeParse(meta);
+    if (!parsed.success)
+      throw new acp.RequestError(
+        -32602,
+        'Invalid conversation history metadata',
+      );
+    const { conversationId, messageIndex } = parsed.data;
+    const journal = await WorkspaceRewind.open(
+      this.context.config.getTargetDir(),
+    );
+    return journal.runTurn(
+      async () => {
+        this.rewindTurn = { journal, id: conversationId, turn: messageIndex };
+        try {
+          return await this.promptInternal(params);
+        } finally {
+          this.rewindTurn = undefined;
+        }
+      },
+      conversationId,
+      messageIndex,
+    );
+  }
+
+  private async promptInternal(
+    params: acp.PromptRequest,
+  ): Promise<acp.PromptResponse> {
     this.pendingPrompt?.abort();
     const pendingSend = new AbortController();
     this.pendingPrompt = pendingSend;
@@ -1045,9 +1081,17 @@ export class Session {
         });
       }
 
-      const toolResult: ToolResult = await invocation.execute({
-        abortSignal,
-      });
+      const execute = () => invocation.execute({ abortSignal });
+      const kind = toAcpToolKind(tool.kind);
+      const toolResult: ToolResult =
+        this.rewindTurn &&
+        ['edit', 'delete', 'move', 'execute', 'other'].includes(kind)
+          ? await this.rewindTurn.journal.record(
+              this.rewindTurn.id,
+              this.rewindTurn.turn,
+              execute,
+            )
+          : await execute();
       completedResult = toolResult;
       if (
         fc.name === 'run_shell_command' &&

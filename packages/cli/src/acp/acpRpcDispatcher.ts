@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   type AgentLoopContext,
+  WorkspaceRewind,
   AuthType,
   getActiveAccount,
   getVersion,
@@ -166,6 +167,7 @@ export class GeminiAgent {
             },
             sessions: {
               billing: 'gxde-ai-core/session/billing',
+              rewind: 'gxde-ai-core/history/rewind',
               setProvider: 'gxde-ai-core/session/setProvider',
               setModel: 'gxde-ai-core/session/setModel',
               setReasoningEffort: 'gxde-ai-core/session/setReasoningEffort',
@@ -267,6 +269,29 @@ export class GeminiAgent {
         return this.activateProviderAccount(params);
       case 'gxde-ai-core/auth/providers/models':
         return this.providerAccountModels(params);
+      case 'gxde-ai-core/history/rewind': {
+        const parsed = z
+          .object({
+            cwd: z.string().min(1),
+            conversationId: z.string().min(1),
+            messageIndex: z.number().int().nonnegative(),
+            files: z.boolean(),
+          })
+          .safeParse(params);
+        if (!parsed.success)
+          throw new acp.RequestError(-32602, 'Invalid history rewind request');
+        const request = parsed.data;
+        try {
+          const journal = await WorkspaceRewind.open(request.cwd);
+          return await journal.rewind(
+            request.conversationId,
+            request.messageIndex,
+            request.files,
+          );
+        } catch (error) {
+          throw new acp.RequestError(-32000, getAcpErrorMessage(error));
+        }
+      }
       case 'gxde-ai-core/session/billing': {
         const { sessionId } = params;
         if (typeof sessionId !== 'string')
