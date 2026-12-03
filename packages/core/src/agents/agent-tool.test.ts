@@ -4,7 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { BaseToolInvocation } from '../tools/tools.js';
 import { AgentTool } from './agent-tool.js';
 import { makeFakeConfig } from '../test-utils/config.js';
 import { createMockMessageBus } from '../test-utils/mock-message-bus.js';
@@ -58,7 +59,13 @@ describe('AgentTool', () => {
     agentCardUrl: 'http://example.com/agent',
   };
 
+  afterEach(() => vi.restoreAllMocks());
+
   beforeEach(() => {
+    vi.spyOn(
+      BaseToolInvocation.prototype,
+      'shouldConfirmExecute',
+    ).mockResolvedValue(false);
     vi.clearAllMocks();
     mockConfig = makeFakeConfig();
     mockMessageBus = createMockMessageBus();

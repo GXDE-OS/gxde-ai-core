@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import {
+  formatSubagentToolOutput,
   sanitizeErrorMessage,
   sanitizeToolArgs,
   sanitizeThoughtContent,
@@ -99,5 +100,21 @@ describe('agent-sanitization-utils', () => {
       expect(result).toContain('[REDACTED]');
       expect(result).not.toContain('1234567890abcdef');
     });
+  });
+});
+
+describe('subagent tool output', () => {
+  it('preserves readable Unicode terminal output', () => {
+    expect(
+      formatSubagentToolOutput([
+        [{ text: '第一行' }, { text: ' output ' }],
+        [{ text: 'second' }],
+      ]),
+    ).toBe('第一行 output\nsecond');
+    expect(formatSubagentToolOutput('plain text')).toBe('plain text');
+  });
+  it('bounds output and rejects unsupported display objects', () => {
+    expect(formatSubagentToolOutput('x'.repeat(30000))).toHaveLength(20000);
+    expect(formatSubagentToolOutput({ fileName: 'diff' })).toBeUndefined();
   });
 });

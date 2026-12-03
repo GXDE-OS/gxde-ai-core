@@ -50,6 +50,7 @@ export const GeneralistAgent = (
     description: 'The final answer or results of the task.',
     schema: GeneralistAgentSchema,
   },
+  processOutput: (output) => output.response,
   modelConfig: {
     model: 'inherit',
   },

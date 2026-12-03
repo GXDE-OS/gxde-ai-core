@@ -5,6 +5,7 @@
  */
 
 import * as fs from 'node:fs/promises';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -26,6 +27,30 @@ const journalSchema = z.array(
     after: z.string().regex(/^(?:[a-f0-9]{40,64})?$/),
   }),
 );
+
+const delegatedHistory = new AsyncLocalStorage<{
+  journal: WorkspaceRewind;
+  id: string;
+  turn: number;
+}>();
+
+/** Child schedulers record individual mutating tools, not time spent thinking. */
+export function executeWithWorkspaceHistory<T>(
+  name: string,
+  kind: string,
+  work: () => Promise<T>,
+): Promise<T> {
+  const context = delegatedHistory.getStore();
+  if (
+    !context ||
+    !['edit', 'delete', 'move', 'execute', 'other'].includes(kind) ||
+    name === 'write_todos' ||
+    name === 'complete_task' ||
+    name.startsWith('tracker_')
+  )
+    return work();
+  return context.journal.record(context.id, context.turn, work);
+}
 
 const active = new Map<string, number>();
 const restoring = new Set<string>();
@@ -106,6 +131,10 @@ export class WorkspaceRewind {
     const temporary = `${file}.${randomUUID()}.tmp`;
     await fs.writeFile(temporary, JSON.stringify(changes), { mode: 0o600 });
     await fs.rename(temporary, file);
+  }
+
+  withTools<T>(id: string, turn: number, work: () => Promise<T>): Promise<T> {
+    return delegatedHistory.run({ journal: this, id, turn }, work);
   }
 
   async record<T>(

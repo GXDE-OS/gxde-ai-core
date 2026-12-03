@@ -5,6 +5,39 @@ session. They are designed to handle specific, complex tasks—like deep codebas
 analysis, documentation lookup, or domain-specific reasoning—without cluttering
 the main agent's context or toolset.
 
+## GXDE AI See and ACP
+
+GXDE AI See exposes delegated work through `invoke_agent` with live, expandable
+subagent cards. Each card keeps the child's status, reasoning summaries, tool
+arguments, readable tool output, final result and termination reason in its
+parent conversation. Cancelling the parent turn aborts its child work.
+
+- `codebase_investigator` performs read-only code investigations; `generalist`
+  handles scoped implementation work; `cli_help` reads Core documentation.
+- With provider accounts, built-in local agents inherit the current
+  account/model instead of silently selecting a Gemini-only model. Explicit
+  custom agent model settings remain respected.
+- Independent read-only delegates submitted together run with at most two active
+  invocations. Potentially mutating or mixed requests stay ordered. Main and
+  child contexts are separate, so delegation prompts must include the objective,
+  paths, constraints and expected deliverable.
+- ACP authorizes the original `invoke_agent` request and forwards child
+  scheduler approvals through `session/request_permission`. Internal tool
+  permissions are retained; a child cannot use delegation to bypass the current
+  mode or policy.
+- Live `tool_call_update` content blocks carry a structured progress snapshot in
+  `_meta["gxde-ai-core/subagent"]`. Clients that ignore the metadata still
+  receive the final result as text. Failed, timed-out and cancelled children are
+  not shown as successfully completed.
+- For Code turns with history recording, the child scheduler journals individual
+  mutating tool calls under the parent conversation's turn. Rewinding that turn
+  therefore includes the child's file writes without recording unrelated edits
+  made while the child is preparing or thinking.
+
+This is scoped delegation within the current turn. It does not introduce
+detached, resumable background conversations or allow recursive subagent
+spawning.
+
 ## What are subagents?
 
 Subagents are "specialists" that the main Gemini agent can hire for a specific

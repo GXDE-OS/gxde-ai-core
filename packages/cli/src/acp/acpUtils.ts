@@ -8,6 +8,8 @@
 import {
   type Config,
   type ToolResult,
+  type SerializableConfirmationDetails,
+  isSubagentProgress,
   type ToolCallConfirmationDetails,
   Kind,
   ApprovalMode,
@@ -279,6 +281,19 @@ export function toToolCallContent(
     throw new Error(toolResult.error.message);
   }
 
+  if (isSubagentProgress(toolResult.returnDisplay)) {
+    const progress = toolResult.returnDisplay;
+    return {
+      type: 'content',
+      content: { type: 'text', text: progress.result ?? '' },
+      _meta: {
+        'gxde-ai-core/subagent': {
+          ...progress,
+          recentActivity: progress.recentActivity.map((item) => ({ ...item })),
+        },
+      },
+    };
+  }
   if (toolResult.returnDisplay) {
     if (typeof toolResult.returnDisplay === 'string') {
       return {
@@ -336,7 +351,7 @@ const basicPermissionOptions = [
 ] as const;
 
 export function toPermissionOptions(
-  confirmation: ToolCallConfirmationDetails,
+  confirmation: ToolCallConfirmationDetails | SerializableConfirmationDetails,
   config: Config,
   enablePermanentToolApproval: boolean = false,
 ): acp.PermissionOption[] {

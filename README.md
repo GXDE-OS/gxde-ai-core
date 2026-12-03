@@ -411,3 +411,10 @@ ordinary implementation choices should still proceed autonomously. Headless
 clients and clients without question support do not receive this tool guidance.
 These are model instructions, not a guarantee that every model will choose the
 tool.
+
+## Subagents in AI See
+
+ACP supports streamed `invoke_agent` delegation with child tool approvals,
+bounded read-only concurrency, current-provider defaults and per-tool Code file
+rewind. AI See keeps expandable child activity and results within the parent
+conversation. See [subagents](docs/core/subagents.md#gxde-ai-see-and-acp).

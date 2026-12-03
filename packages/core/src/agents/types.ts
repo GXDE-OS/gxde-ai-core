@@ -102,6 +102,7 @@ export interface SubagentActivityItem {
   displayName?: string;
   description?: string;
   args?: string;
+  output?: string;
   status: SubagentState;
 }
 

@@ -53,9 +53,11 @@ export const CodebaseInvestigatorAgent = (
 ): LocalAgentDefinition<typeof CodebaseInvestigationReportSchema> => {
   // Use Preview Flash model if the main model supports modern features.
   // If the main model is not a modern model, use the default pro model.
-  const model = supportsModernFeatures(config.getModel())
-    ? PREVIEW_GEMINI_FLASH_MODEL
-    : DEFAULT_GEMINI_MODEL;
+  const model = config.getContentGeneratorConfig?.()?.providerAccount
+    ? 'inherit'
+    : supportsModernFeatures(config.getModel())
+      ? PREVIEW_GEMINI_FLASH_MODEL
+      : DEFAULT_GEMINI_MODEL;
 
   const listCommand =
     process.platform === 'win32'

@@ -152,3 +152,32 @@ export function sanitizeErrorMessage(message: string): string {
 export function sanitizeThoughtContent(text: string): string {
   return sanitizeErrorMessage(text);
 }
+
+/** Convert terminal token rows to readable, bounded child tool output. */
+export function formatSubagentToolOutput(value: unknown): string | undefined {
+  let text: string;
+  if (typeof value === 'string') text = value;
+  else if (Array.isArray(value)) {
+    const rows: unknown[] = value;
+    const lines: string[] = [];
+    for (const row of rows) {
+      if (!Array.isArray(row)) return undefined;
+      const tokens: unknown[] = row;
+      lines.push(
+        tokens
+          .map((token) =>
+            token !== null &&
+            typeof token === 'object' &&
+            'text' in token &&
+            typeof token.text === 'string'
+              ? token.text
+              : '',
+          )
+          .join('')
+          .trimEnd(),
+      );
+    }
+    text = lines.join('\n').trimEnd();
+  } else return undefined;
+  return sanitizeErrorMessage(text).slice(0, 20000);
+}

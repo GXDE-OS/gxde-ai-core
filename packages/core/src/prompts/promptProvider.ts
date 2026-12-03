@@ -276,6 +276,15 @@ export class PromptProvider {
     });
     if (interactiveTools) basePrompt += `\n\n${interactiveTools}`;
 
+    if (
+      interactiveMode &&
+      enabledToolNames.has(AGENT_TOOL_NAME) &&
+      context.config.getAgentRegistry().getAllDefinitions().length > 0
+    ) {
+      basePrompt +=
+        '\n\n## Subagent delegation\nUse `invoke_agent` to delegate a self-contained investigation or clearly scoped implementation subtask when it helps a multi-step request. Select a registered agent from the list above; `codebase_investigator` is read-only, `generalist` can implement scoped changes, and `cli_help` answers Core documentation questions. Give the objective, relevant paths, constraints and expected result explicitly: children have their own context, not the full chat. Keep simple work local. Do not delegate overlapping writes or create agents just to repeat your own work. Check each returned result, integrate it, and maintain the task board. Children inherit the current provider and permissions; permission requests must be answered by the user. If a child is blocked, handle the blocker rather than retrying it indefinitely. Cancelling this turn also stops its child work.';
+    }
+
     // --- Finalization (Shell) ---
     const finalPrompt = activeSnippets.renderFinalShell(
       basePrompt,

@@ -211,6 +211,13 @@ class DelegateInvocation extends BaseToolInvocation<
   ): Promise<ToolCallConfirmationDetails | false> {
     const hintedParams = this.withUserHints(this.mappedInputs);
     const invocation = this.buildChildInvocation(hintedParams);
+    // Authorize the actual invoke_agent request, including agent_name. The local
+    // child's individual tools still enforce their own policies and approvals.
+    if (
+      this.definition.kind === 'local' &&
+      this.definition.name !== BROWSER_AGENT_NAME
+    )
+      return super.shouldConfirmExecute(abortSignal);
     return invocation.shouldConfirmExecute(abortSignal);
   }
 

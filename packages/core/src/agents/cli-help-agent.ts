@@ -69,7 +69,9 @@ export const CliHelpAgent = (
   },
 
   modelConfig: {
-    model: GEMINI_MODEL_ALIAS_FLASH,
+    model: context.config?.getContentGeneratorConfig?.()?.providerAccount
+      ? 'inherit'
+      : GEMINI_MODEL_ALIAS_FLASH,
     generateContentConfig: {
       temperature: 0.1,
       topP: 0.95,

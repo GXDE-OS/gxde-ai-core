@@ -9,6 +9,9 @@ import { authorizeExternalRead } from './externalReadAccess.js';
 import {
   UsageLedger,
   WRITE_TODOS_TOOL_NAME,
+  AGENT_TOOL_NAME,
+  isSubagentProgress,
+  type ToolCallsUpdateMessage,
   WorkspaceRewind,
   type ApprovalMode,
   type ConversationRecord,
@@ -93,6 +96,7 @@ export class Session {
   }
 
   private rewindTurn?: { journal: WorkspaceRewind; id: string; turn: number };
+  private readonly childApprovals = new Set<string>();
   private readonly deniedExternalReads = new Set<string>();
   private pendingPrompt: AbortController | null = null;
   private failedRequest?: {
@@ -123,6 +127,12 @@ export class Session {
       this.handleApprovalModeChanged,
     );
 
+    this.context.config
+      .getMessageBus()
+      ?.subscribe(MessageBusType.TOOL_CALLS_UPDATE, this.handleChildToolCalls, {
+        signal: this.disposeController.signal,
+      });
+
     // Subscribe to tool confirmation requests to handle policy checks (e.g. auto-allowing safe shell commands)
     this.context.config
       .getMessageBus()
@@ -132,6 +142,90 @@ export class Session {
         { signal: this.disposeController.signal },
       );
   }
+
+  private handleChildToolCalls = async (message: ToolCallsUpdateMessage) => {
+    const bus = this.context.config.getMessageBus();
+    if (!bus || !this.pendingPrompt || this.pendingPrompt.signal.aborted)
+      return;
+    for (const call of message.toolCalls) {
+      if (
+        call.status !== CoreToolCallStatus.AwaitingApproval ||
+        !call.correlationId ||
+        this.childApprovals.has(call.correlationId)
+      )
+        continue;
+      const correlationId = call.correlationId;
+      this.childApprovals.add(correlationId);
+      try {
+        const details = call.confirmationDetails;
+        const questions =
+          details.type === 'ask_user' ? details.questions : undefined;
+        const content: acp.ToolCallContent[] =
+          details.type === 'edit'
+            ? [
+                {
+                  type: 'diff',
+                  path: details.filePath,
+                  oldText: details.originalContent,
+                  newText: details.newContent,
+                },
+              ]
+            : [
+                {
+                  type: 'content',
+                  content: { type: 'text', text: details.title },
+                },
+              ];
+        const response = RequestPermissionResponseSchema.parse(
+          await this.connection.requestPermission({
+            sessionId: this.id,
+            toolCall: {
+              toolCallId: call.request.callId,
+              title: call.invocation.getDescription(),
+              kind: toAcpToolKind(call.tool.kind),
+              content,
+              rawInput: call.request.args,
+            },
+            options: questions
+              ? toAskUserPermissionOptions(questions)
+              : toPermissionOptions(
+                  details,
+                  this.context.config,
+                  this.settings.merged.security.enablePermanentToolApproval,
+                ),
+            ...(questions ? { _meta: toAskUserMeta(questions) } : {}),
+          }),
+        );
+        const answer = questions
+          ? parseAskUserResponse(response, questions)
+          : undefined;
+        const outcome =
+          answer?.outcome ??
+          (response.outcome.outcome === 'cancelled'
+            ? ToolConfirmationOutcome.Cancel
+            : z
+                .nativeEnum(ToolConfirmationOutcome)
+                .parse(response.outcome.optionId));
+        await bus.publish({
+          type: MessageBusType.TOOL_CONFIRMATION_RESPONSE,
+          correlationId,
+          confirmed: outcome !== ToolConfirmationOutcome.Cancel,
+          outcome,
+          ...(answer ? { payload: { answers: answer.answers } } : {}),
+        });
+      } catch (error) {
+        debugLogger.warn('Subagent approval failed', getAcpErrorMessage(error));
+        await bus.publish({
+          type: MessageBusType.TOOL_CONFIRMATION_RESPONSE,
+          correlationId,
+          confirmed: false,
+          outcome: ToolConfirmationOutcome.Cancel,
+        });
+      }
+      // Keep resolved correlation IDs until this ACP session is disposed. Scheduler
+      // snapshots can repeat AwaitingApproval before its response is consumed.
+    }
+  };
 
   private handleToolConfirmationRequest = async (
     request: ToolConfirmationRequest,
@@ -227,6 +321,7 @@ export class Session {
   };
 
   async dispose(): Promise<void> {
+    this.childApprovals.clear();
     coreEvents.off(
       CoreEvent.ApprovalModeChanged,
       this.handleApprovalModeChanged,
@@ -409,6 +504,39 @@ export class Session {
         }
       }
     }
+  }
+
+  private isReadOnlyAgent(call: {
+    name?: string;
+    args?: Record<string, unknown>;
+  }): boolean {
+    if (
+      call.name !== AGENT_TOOL_NAME ||
+      typeof call.args?.['agent_name'] !== 'string'
+    )
+      return false;
+    const definition = this.context.config
+      .getAgentRegistry()
+      .getDefinition(call.args['agent_name']);
+    if (
+      !definition ||
+      definition.kind !== 'local' ||
+      definition.mcpServers ||
+      !definition.toolConfig?.tools.length
+    )
+      return false;
+    return definition.toolConfig.tools.every((reference) => {
+      const tool =
+        typeof reference === 'string'
+          ? this.context.toolRegistry.getTool(reference)
+          : reference;
+      return (
+        tool &&
+        'kind' in tool &&
+        typeof tool.kind === 'string' &&
+        ['read', 'search', 'fetch', 'think'].includes(tool.kind)
+      );
+    });
   }
 
   async prompt(params: acp.PromptRequest): Promise<acp.PromptResponse> {
@@ -788,15 +916,28 @@ export class Session {
       }
 
       const toolResponseParts: Part[] = [];
-      for (const tReq of toolCallRequests) {
-        const fc: FunctionCall = {
-          id: tReq.callId,
-          name: tReq.name,
-          args: tReq.args,
-        };
-
-        const response = await this.runTool(pendingSend.signal, promptId, fc);
-        toolResponseParts.push(...response);
+      for (let at = 0; at < toolCallRequests.length; ) {
+        const first = toolCallRequests[at++];
+        const batch = [first];
+        // Bound independent read-only delegates; keep mutating and mixed work ordered.
+        if (this.isReadOnlyAgent(first)) {
+          while (
+            at < toolCallRequests.length &&
+            batch.length < 2 &&
+            this.isReadOnlyAgent(toolCallRequests[at])
+          )
+            batch.push(toolCallRequests[at++]);
+        }
+        const responses = await Promise.all(
+          batch.map((request) =>
+            this.runTool(pendingSend.signal, promptId, {
+              id: request.callId,
+              name: request.name,
+              args: request.args,
+            }),
+          ),
+        );
+        toolResponseParts.push(...responses.flat());
       }
 
       currentParts = toolResponseParts;
@@ -1082,18 +1223,62 @@ export class Session {
         });
       }
 
-      const execute = () => invocation.execute({ abortSignal });
+      // Serialize delivery so the final tool update cannot overtake live child progress.
+      let progressUpdates = Promise.resolve();
+      const execute = async () => {
+        try {
+          return await invocation.execute({
+            abortSignal,
+            updateOutput: (output) => {
+              if (!isSubagentProgress(output)) return;
+              const content = toToolCallContent({
+                llmContent: '',
+                returnDisplay: output,
+              });
+              if (!content) return;
+              progressUpdates = progressUpdates
+                .then(() =>
+                  this.sendUpdate({
+                    sessionUpdate: 'tool_call_update',
+                    toolCallId: callId,
+                    status:
+                      output.state === 'error' || output.state === 'cancelled'
+                        ? 'failed'
+                        : output.state === 'completed'
+                          ? 'completed'
+                          : 'in_progress',
+                    content: [content],
+                  }),
+                )
+                .catch((error) =>
+                  debugLogger.warn(
+                    'Subagent progress update failed',
+                    getAcpErrorMessage(error),
+                  ),
+                );
+            },
+          });
+        } finally {
+          await progressUpdates;
+        }
+      };
       const kind = toAcpToolKind(tool.kind);
       const toolResult: ToolResult =
-        this.rewindTurn &&
-        fc.name !== WRITE_TODOS_TOOL_NAME &&
-        ['edit', 'delete', 'move', 'execute', 'other'].includes(kind)
-          ? await this.rewindTurn.journal.record(
+        this.rewindTurn && fc.name === AGENT_TOOL_NAME
+          ? await this.rewindTurn.journal.withTools(
               this.rewindTurn.id,
               this.rewindTurn.turn,
               execute,
             )
-          : await execute();
+          : this.rewindTurn &&
+              fc.name !== WRITE_TODOS_TOOL_NAME &&
+              ['edit', 'delete', 'move', 'execute', 'other'].includes(kind)
+            ? await this.rewindTurn.journal.record(
+                this.rewindTurn.id,
+                this.rewindTurn.turn,
+                execute,
+              )
+            : await execute();
       completedResult = toolResult;
       if (!toolResult.error) {
         const tasks = z
@@ -1145,7 +1330,11 @@ export class Session {
       await this.sendUpdate({
         sessionUpdate: 'tool_call_update',
         toolCallId: callId,
-        status: 'completed',
+        status:
+          isSubagentProgress(toolResult.returnDisplay) &&
+          ['error', 'cancelled'].includes(toolResult.returnDisplay.state ?? '')
+            ? 'failed'
+            : 'completed',
         title: displayTitle,
         content: updateContent,
         locations: invocation.toolLocations(),

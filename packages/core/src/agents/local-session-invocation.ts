@@ -27,6 +27,7 @@ import {
 import { randomUUID } from 'node:crypto';
 import type { MessageBus } from '../confirmation-bus/message-bus.js';
 import {
+  formatSubagentToolOutput,
   sanitizeThoughtContent,
   sanitizeToolArgs,
   sanitizeErrorMessage,
@@ -196,6 +197,9 @@ export class LocalSessionInvocation extends BaseToolInvocation<
                 recentActivity[i].status = isError
                   ? SubagentState.ERROR
                   : SubagentState.COMPLETED;
+                recentActivity[i].output = formatSubagentToolOutput(
+                  activity.data['output'],
+                );
                 updated = true;
 
                 this.publishActivity(recentActivity[i]);
@@ -340,7 +344,10 @@ export class LocalSessionInvocation extends BaseToolInvocation<
         isSubagentProgress: true,
         agentName: this.definition.name,
         recentActivity: [...recentActivity],
-        state: SubagentState.COMPLETED,
+        state:
+          output.terminate_reason === AgentTerminateMode.GOAL
+            ? SubagentState.COMPLETED
+            : SubagentState.ERROR,
         result: output.result,
         terminateReason: output.terminate_reason,
       };

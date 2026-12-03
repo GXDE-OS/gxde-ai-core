@@ -21,6 +21,7 @@ import { isAbortError } from '../utils/errors.js';
 import { SHELL_TOOL_NAME } from '../tools/tool-names.js';
 import { DiscoveredMCPTool } from '../tools/mcp-tool.js';
 import { ToolOutputDistillationService } from '../context/toolDistillationService.js';
+import { executeWithWorkspaceHistory } from '../services/workspaceRewind.js';
 import { executeToolWithHooks } from '../core/coreToolHookTriggers.js';
 import {
   saveTruncatedToolOutput,
@@ -113,16 +114,18 @@ export class ToolExecutor {
             onUpdateToolCall(executingCall);
           };
 
-          const promise = executeToolWithHooks(
-            invocation,
-            toolName,
-            signal,
-            tool,
-            liveOutputCallback,
-            { shellExecutionConfig, setExecutionIdCallback },
-            this.config,
-            request.originalRequestName,
-            true, // skipBeforeHook
+          const promise = executeWithWorkspaceHistory(toolName, tool.kind, () =>
+            executeToolWithHooks(
+              invocation,
+              toolName,
+              signal,
+              tool,
+              liveOutputCallback,
+              { shellExecutionConfig, setExecutionIdCallback },
+              this.config,
+              request.originalRequestName,
+              true, // skipBeforeHook
+            ),
           );
 
           const toolResult: ToolResult = await promise;

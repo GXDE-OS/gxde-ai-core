@@ -9,7 +9,10 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { WorkspaceRewind } from './workspaceRewind.js';
+import {
+  WorkspaceRewind,
+  executeWithWorkspaceHistory,
+} from './workspaceRewind.js';
 import { GitService } from './gitService.js';
 
 describe('workspace history rewind with real Git', () => {
@@ -154,5 +157,23 @@ describe('workspace history rewind with real Git', () => {
   });
   it('refuses roots that contain Core runtime storage', async () => {
     await expect(WorkspaceRewind.open(temp)).rejects.toThrow('runtime storage');
+  });
+  it('journals child tool writes without capturing unrelated preparation edits', async () => {
+    await history.withTools('A', 0, async () => {
+      await fs.writeFile(
+        file('manual'),
+        'user edit during child preparation\n',
+      );
+      await executeWithWorkspaceHistory('run_shell_command', 'execute', () =>
+        fs.writeFile(file('child'), 'child change\n'),
+      );
+    });
+    await history.rewind('A', 0, true);
+    expect(await fs.readFile(file('manual'), 'utf8')).toBe(
+      'user edit during child preparation\n',
+    );
+    await expect(fs.stat(file('child'))).rejects.toMatchObject({
+      code: 'ENOENT',
+    });
   });
 });
