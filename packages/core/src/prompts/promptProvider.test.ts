@@ -102,6 +102,40 @@ describe('PromptProvider', () => {
     vi.unstubAllEnvs();
   });
 
+  describe('interactive task tools across model families', () => {
+    it.each([
+      PREVIEW_GEMINI_MODEL,
+      DEFAULT_GEMINI_MODEL,
+      'deepseek-flash',
+      '[proxy]claude-opus-5-5',
+    ])('encourages a live board and structured questions for %s', (model) => {
+      vi.mocked(mockConfig.getActiveModel).mockReturnValue(model);
+      vi.mocked(mockConfig.getToolRegistry().getAllToolNames).mockReturnValue([
+        'write_todos',
+        'ask_user',
+      ]);
+      vi.mocked(mockConfig.getApprovalMode).mockReturnValue(ApprovalMode.YOLO);
+      const prompt = new PromptProvider().getCoreSystemPrompt(mockConfig);
+      expect(prompt).toContain(
+        'proactively call `write_todos` before substantial work',
+      );
+      expect(prompt).toContain('proactively call `ask_user`');
+      expect(prompt).toContain('Do not merely write a question in chat');
+      expect(prompt).toContain(
+        'automatic tool permission does not supply missing user requirements',
+      );
+    });
+    it('does not advertise unavailable questions to headless clients', () => {
+      vi.mocked(mockConfig.isInteractive).mockReturnValue(false);
+      vi.mocked(mockConfig.getToolRegistry().getAllToolNames).mockReturnValue([
+        'write_todos',
+      ]);
+      const prompt = new PromptProvider().getCoreSystemPrompt(mockConfig);
+      expect(prompt).toContain('## Live task board');
+      expect(prompt).not.toContain('## Structured user questions');
+    });
+  });
+
   describe('implementation progress policy', () => {
     it.each([
       PREVIEW_GEMINI_MODEL,

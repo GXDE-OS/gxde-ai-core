@@ -389,3 +389,25 @@ ACP clients can edit or rewind Code history together with recorded tool file
 changes, using a persistent per-conversation journal and conflict checks that
 preserve the user Git index. History-only rewind is also supported. See
 [history rewind](docs/tools/history-rewind.md) for the protocol and scope.
+
+## Live task boards and structured questions
+
+`write_todos` is available across model families by default, including custom
+OpenAI-compatible endpoints. Explicit `useWriteTodos: false` settings and the
+persistent tracker selection still take precedence. Multi-step work is guided to
+create and maintain a live task list; trivial requests do not need one.
+
+ACP projects successful `write_todos` and persistent tracker results as standard
+`plan` updates. Blocked/cancelled states are preserved in each entry's
+`_meta["gxde-ai-core/taskStatus"]`. AI See stores these updates with the
+relevant assistant message so switching, reopening and rewinding history show
+the matching plan. Task updates are allowed in planning mode without asking for
+tool permission.
+
+Interactive clients advertising `askUser` receive explicit guidance to invoke
+`ask_user` for missing requirements, scope, material preferences or blockers,
+instead of leaving an unanswered prose question. This includes YOLO mode;
+ordinary implementation choices should still proceed autonomously. Headless
+clients and clients without question support do not receive this tool guidance.
+These are model instructions, not a guarantee that every model will choose the
+tool.

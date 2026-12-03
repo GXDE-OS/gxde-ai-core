@@ -91,7 +91,6 @@ import {
   DEFAULT_GEMINI_MODEL_AUTO,
   isAutoModel,
   isPreviewModel,
-  isGemini2Model,
   PREVIEW_GEMINI_FLASH_MODEL,
   resolveModel,
   setFlashModels,
@@ -1316,11 +1315,8 @@ export class Config implements McpContext, AgentLoopContext {
     this.truncateToolOutputThreshold =
       params.truncateToolOutputThreshold ??
       DEFAULT_TRUNCATE_TOOL_OUTPUT_THRESHOLD;
-    const isGemini2 = isGemini2Model(this.model);
-    this.useWriteTodos =
-      isGemini2 && !isPreviewModel(this.model, this) && !this.trackerEnabled
-        ? (params.useWriteTodos ?? true)
-        : false;
+    // Task planning is a harness capability, independent of model family.
+    this.useWriteTodos = !this.trackerEnabled && (params.useWriteTodos ?? true);
     this.workspacePoliciesDir = params.workspacePoliciesDir;
     this.enableHooksUI = params.enableHooksUI ?? true;
     this.enableHooks = params.enableHooks ?? true;

@@ -37,7 +37,8 @@ toolName = [
   "codebase_investigator",
   "cli_help",
   "get_internal_docs",
-  # Tracker tools for task management (safe as they only modify internal state)
+  # Task board and tracker tools only modify internal planning state.
+  "write_todos",
   "tracker_create_task",
   "tracker_update_task",
   "tracker_get_task",

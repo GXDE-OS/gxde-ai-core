@@ -8,6 +8,7 @@
 import { authorizeExternalRead } from './externalReadAccess.js';
 import {
   UsageLedger,
+  WRITE_TODOS_TOOL_NAME,
   WorkspaceRewind,
   type ApprovalMode,
   type ConversationRecord,
@@ -1085,6 +1086,7 @@ export class Session {
       const kind = toAcpToolKind(tool.kind);
       const toolResult: ToolResult =
         this.rewindTurn &&
+        fc.name !== WRITE_TODOS_TOOL_NAME &&
         ['edit', 'delete', 'move', 'execute', 'other'].includes(kind)
           ? await this.rewindTurn.journal.record(
               this.rewindTurn.id,
@@ -1093,6 +1095,40 @@ export class Session {
             )
           : await execute();
       completedResult = toolResult;
+      if (!toolResult.error) {
+        const tasks = z
+          .object({
+            todos: z.array(
+              z.object({
+                description: z.string().min(1),
+                status: z.enum([
+                  'pending',
+                  'in_progress',
+                  'completed',
+                  'blocked',
+                  'cancelled',
+                ]),
+              }),
+            ),
+          })
+          .safeParse(toolResult.returnDisplay);
+        if (tasks.success)
+          await this.sendUpdate({
+            sessionUpdate: 'plan',
+            entries: tasks.data.todos.map((task) => ({
+              content: task.description,
+              priority: 'medium',
+              status:
+                task.status === 'blocked'
+                  ? 'pending'
+                  : task.status === 'cancelled'
+                    ? 'completed'
+                    : task.status,
+              _meta: { 'gxde-ai-core/taskStatus': task.status },
+            })),
+          });
+      }
+
       if (
         fc.name === 'run_shell_command' &&
         !toolResult.error &&

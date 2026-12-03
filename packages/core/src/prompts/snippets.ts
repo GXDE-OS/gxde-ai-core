@@ -494,6 +494,7 @@ You are operating in **autonomous mode**. The user has requested minimal interru
 **Only use the \`${ASK_USER_TOOL_NAME}\` tool if:**
 - A wrong decision would cause significant re-work
 - The request is fundamentally ambiguous with no reasonable default
+- A user-facing requirement or preference materially changes the result and cannot be inferred from context
 - The user explicitly asks you to confirm or ask questions
 
 **Otherwise, work autonomously:**
@@ -979,4 +980,19 @@ The structure MUST be as follows:
         -->
     </task_state>
 </state_snapshot>`.trim();
+}
+
+/** Shared tool guidance for all model families, including custom endpoints. */
+export function renderInteractiveTaskTools(options: {
+  todos: boolean;
+  askUser: boolean;
+}): string {
+  const sections: string[] = [];
+  if (options.todos)
+    sections.push(`## Live task board
+For requests involving multiple implementation or investigation steps, proactively call \`write_todos\` before substantial work; the user should not need to request a checklist. Provide a short, actionable list in the user's language, with exactly one current step marked \`in_progress\` and the remaining steps \`pending\`. Update this tool as steps start or finish, as requirements change, and before your final response. Mark completion only after doing and checking the work. Preserve unfinished work when interrupted; do not claim success just to close the list. This tool replaces the entire list, so send all relevant tasks on each update. Skip the board for greetings, single facts and trivial one-step tasks. Do not simulate board updates with prose or Markdown checkboxes.`);
+  if (options.askUser)
+    sections.push(`## Structured user questions
+When you need the user's answer to choose scope, requirements, a user-facing preference, a materially different approach, or to resolve a blocker, proactively call \`ask_user\`. Do not merely write a question in chat and end the turn when this tool is available. Ask concise questions in the user's language; prefer 2-4 clear choices with tradeoffs when useful, and free text when choices would be artificial. After receiving an answer, incorporate it and continue the task. The \`ask_user\` tool is available in every permission mode, including autonomous/YOLO mode: automatic tool permission does not supply missing user requirements. Avoid interrupting for routine implementation choices or facts you can obtain from tools. Never use it as a substitute for the tool's own permission dialog.`);
+  return sections.join('\n\n');
 }
