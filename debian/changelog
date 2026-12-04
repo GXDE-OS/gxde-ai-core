@@ -1,3 +1,13 @@
+gxde-ai-core (1.0.2-beta1) unstable; urgency=medium
+
+  * 支持多任务并行处理
+  * 支持会话/harness历史回退
+  * 调整prompt，鼓励Agent在规划时通过ACP提供的工具询问用户问题
+  * 新增子代理支持
+  * 新增上下文注入支持
+
+ -- CharOfString <root@charofstring.cc>  Fri, 04 Dec 2026 00:39:46 -0600
+
 gxde-ai-core (1.0.1-beta4) unstable; urgency=medium
 
   * 继续改进API计费统计模块，新增Mistral计费支持
