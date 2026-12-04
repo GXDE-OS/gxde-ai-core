@@ -19,6 +19,7 @@ import { Session } from './acpSession.js';
 import type * as acp from '@agentclientprotocol/sdk';
 import {
   ReadManyFilesTool,
+  getInjectedTurnContext,
   type GeminiChat,
   type Config,
   type MessageBus,
@@ -206,6 +207,67 @@ describe('Session', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it('uses caller context only for the explicitly supplied ACP request', async () => {
+    const contexts: Array<string | undefined> = [];
+    mockSendMessageStream.mockImplementation(async function* () {
+      contexts.push(getInjectedTurnContext());
+      yield { type: GeminiEventType.Content, value: 'ok' };
+    });
+    await session.prompt({
+      sessionId: 'session-1',
+      prompt: [{ type: 'text', text: 'first' }],
+      _meta: {
+        'gxde-ai-core/context_injector': { text: 'caller-selected context' },
+      },
+    });
+    await session.prompt({
+      sessionId: 'session-1',
+      prompt: [{ type: 'text', text: 'second' }],
+    });
+    expect(contexts).toEqual(['caller-selected context', undefined]);
+    expect(getInjectedTurnContext()).toBeUndefined();
+  });
+
+  it('does not retain injected context when a failed turn is retried without it', async () => {
+    const contexts: Array<string | undefined> = [];
+    mockSendMessageStream
+      .mockImplementationOnce(async function* () {
+        contexts.push(getInjectedTurnContext());
+        yield { type: GeminiEventType.Content, value: 'partial' };
+        throw new Error('terminated');
+      })
+      .mockImplementation(async function* () {
+        contexts.push(getInjectedTurnContext());
+        yield { type: GeminiEventType.Content, value: 'recovered' };
+      });
+    await expect(
+      session.prompt({
+        sessionId: 'session-1',
+        prompt: [{ type: 'text', text: 'first' }],
+        _meta: {
+          'gxde-ai-core/context_injector': { text: 'FIRST_REQUEST_ONLY' },
+        },
+      }),
+    ).rejects.toThrow('terminated');
+    await session.prompt({
+      sessionId: 'session-1',
+      prompt: [],
+      _meta: { 'gxde-ai-core/retry': true },
+    });
+    expect(contexts).toEqual(['FIRST_REQUEST_ONLY', undefined]);
+  });
+
+  it('rejects malformed caller context before starting a model request', async () => {
+    await expect(
+      session.prompt({
+        sessionId: 'session-1',
+        prompt: [{ type: 'text', text: 'hello' }],
+        _meta: { 'gxde-ai-core/context_injector': { text: ['not text'] } },
+      }),
+    ).rejects.toThrow('Invalid context_injector');
+    expect(mockSendMessageStream).not.toHaveBeenCalled();
   });
 
   it('should send available commands', async () => {

@@ -187,6 +187,7 @@ export * from './services/executionLifecycleService.js';
 
 // Export Injection Service
 export * from './config/injectionService.js';
+export * from './config/contextInjector.js';
 
 // Export base tool definitions
 export * from './tools/tools.js';

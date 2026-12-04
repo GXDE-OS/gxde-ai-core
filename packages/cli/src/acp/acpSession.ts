@@ -8,6 +8,7 @@
 import { authorizeExternalRead } from './externalReadAccess.js';
 import {
   UsageLedger,
+  context_injector,
   WRITE_TODOS_TOOL_NAME,
   AGENT_TOOL_NAME,
   isSubagentProgress,
@@ -540,6 +541,25 @@ export class Session {
   }
 
   async prompt(params: acp.PromptRequest): Promise<acp.PromptResponse> {
+    const context = params._meta?.['gxde-ai-core/context_injector'];
+    // Explicitly clear an inherited caller scope when this request omits context.
+    const parsed =
+      context === undefined
+        ? { success: true as const, data: { text: '' } }
+        : z.object({ text: z.string() }).safeParse(context);
+    if (!parsed.success)
+      throw new acp.RequestError(
+        -32602,
+        'Invalid context_injector payload: expected { text: string }',
+      );
+    return context_injector(parsed.data.text, () =>
+      this.promptWithHistory(params),
+    );
+  }
+
+  private async promptWithHistory(
+    params: acp.PromptRequest,
+  ): Promise<acp.PromptResponse> {
     const meta = params._meta?.['gxde-ai-core/history'];
     if (meta === undefined) return this.promptInternal(params);
     const parsed = z

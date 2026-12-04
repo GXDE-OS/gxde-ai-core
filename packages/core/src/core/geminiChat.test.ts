@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { context_injector } from '../config/contextInjector.js';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   ApiError,
@@ -256,6 +257,62 @@ describe('GeminiChat', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.resetAllMocks();
+  });
+
+  describe('ephemeral caller context', () => {
+    it('injects the current main request without changing history or the next turn', async () => {
+      const respond = () =>
+        (async function* () {
+          yield {
+            candidates: [
+              {
+                content: { role: 'model', parts: [{ text: 'ok' }] },
+                finishReason: 'STOP',
+              },
+            ],
+          } as GenerateContentResponse;
+        })();
+      vi.mocked(mockContentGenerator.generateContentStream).mockImplementation(
+        async () => respond(),
+      );
+      const consume = async (id: string, role = LlmRole.MAIN) => {
+        const stream = await chat.sendMessageStream(
+          { model: 'test-model' },
+          'user question',
+          id,
+          new AbortController().signal,
+          role,
+        );
+        for await (const _event of stream) {
+          /* consume inside the caller scope */
+        }
+      };
+      const original = chat.getSystemInstruction();
+      await context_injector('PRIVATE_TURN_CONTEXT', () => consume('injected'));
+      const first = vi
+        .mocked(mockContentGenerator.generateContentStream)
+        .mock.calls.at(-1)![0];
+      expect(first.config?.systemInstruction).toContain('PRIVATE_TURN_CONTEXT');
+      expect(JSON.stringify(chat.getHistoryTurns())).not.toContain(
+        'PRIVATE_TURN_CONTEXT',
+      );
+      expect(chat.getSystemInstruction()).toBe(original);
+      await consume('next');
+      const second = vi
+        .mocked(mockContentGenerator.generateContentStream)
+        .mock.calls.at(-1)![0];
+      expect(second.config?.systemInstruction).not.toContain(
+        'PRIVATE_TURN_CONTEXT',
+      );
+      await context_injector('PARENT_ONLY', () =>
+        consume('child', LlmRole.SUBAGENT),
+      );
+      expect(
+        vi
+          .mocked(mockContentGenerator.generateContentStream)
+          .mock.calls.at(-1)![0].config?.systemInstruction,
+      ).not.toContain('PARENT_ONLY');
+    });
   });
 
   describe('constructor', () => {

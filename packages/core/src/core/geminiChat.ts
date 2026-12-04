@@ -9,6 +9,10 @@
 // where function responses are not treated as "valid" responses: https://b.corp.google.com/issues/420354090
 
 import {
+  getInjectedTurnContext,
+  formatInjectedTurnContext,
+} from '../config/contextInjector.js';
+import {
   createUserContent,
   FinishReason,
   type GenerateContentResponse,
@@ -59,7 +63,7 @@ import {
   ContentRetryEvent,
   ContentRetryFailureEvent,
   NetworkRetryAttemptEvent,
-  type LlmRole,
+  LlmRole,
 } from '../telemetry/types.js';
 import { handleFallback } from '../fallback/handler.js';
 import { isFunctionResponse } from '../utils/messageInspectors.js';
@@ -1067,16 +1071,23 @@ export class GeminiChat {
         currentGenerateContentConfig.thinkingConfig,
         requestedEffort,
       );
+      const injected =
+        role === LlmRole.MAIN ? getInjectedTurnContext() : undefined;
+      const systemInstruction = injected
+        ? [this.systemInstruction, formatInjectedTurnContext(injected)]
+            .filter(Boolean)
+            .join('\n\n')
+        : this.systemInstruction;
       const config: GenerateContentConfig = {
         ...currentGenerateContentConfig,
         ...(thinkingConfig ? { thinkingConfig } : {}),
         // TODO(12622): Ensure we don't overrwrite these when they are
         // passed via config.
         systemInstruction: useEffortHint
-          ? [this.systemInstruction, effortInstruction(requestedEffort)]
+          ? [systemInstruction, effortInstruction(requestedEffort)]
               .filter(Boolean)
               .join('\n\n')
-          : this.systemInstruction,
+          : systemInstruction,
         tools: this.tools,
         abortSignal,
       };

@@ -91,6 +91,14 @@ interpret the PDF. See [document input](docs/tools/documents.md) for usage and
 revision, port scope and MIT license. License notices are included in source,
 npm, bundle and standalone distributions.
 
+### Caller context injection
+
+Internal callers can supply reference text for one turn through
+`context_injector` or ACP `session/prompt` metadata. Omit it on the next request
+to leave it out; the text is not queued or added to conversation history. See
+[caller context injection](docs/core/context-injector.md) for API usage and
+lifetime rules.
+
 ### Built With
 
 - **Runtime**: Node.js (≥20.0.0, ~20.19.0 recommended for dev).

@@ -169,6 +169,11 @@ describe('GeminiAgent - RPC Dispatcher', () => {
     expect(response.agentCapabilities?.loadSession).toBe(true);
     expect(response.agentCapabilities?._meta).toEqual({
       'gxde-ai-core': {
+        contextInjector: {
+          metadataKey: 'gxde-ai-core/context_injector',
+          scope: 'turn',
+          persisted: false,
+        },
         searchKeys: {
           list: 'gxde-ai-core/search/keys/list',
           update: 'gxde-ai-core/search/keys/update',

@@ -150,6 +150,11 @@ export class GeminiAgent {
         },
         _meta: {
           'gxde-ai-core': {
+            contextInjector: {
+              metadataKey: 'gxde-ai-core/context_injector',
+              scope: 'turn',
+              persisted: false,
+            },
             searchKeys: {
               list: 'gxde-ai-core/search/keys/list',
               update: 'gxde-ai-core/search/keys/update',
