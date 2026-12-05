@@ -1,3 +1,9 @@
+gxde-ai-core (1.0.3-beta1) unstable; urgency=medium
+
+  * 新增Skill管理
+
+ -- CharOfString <root@charofstring.cc>  Sat, 05 Dec 2026 02:55:54 -0600
+
 gxde-ai-core (1.0.2-beta1) unstable; urgency=medium
 
   * 支持多任务并行处理
