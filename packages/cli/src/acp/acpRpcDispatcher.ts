@@ -6,6 +6,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
+import { handleSkillsRequest } from './acpSkills.js';
 import {
   type AgentLoopContext,
   WorkspaceRewind,
@@ -155,6 +156,12 @@ export class GeminiAgent {
               scope: 'turn',
               persisted: false,
             },
+            skills: {
+              list: 'gxde-ai-core/skills/list',
+              install: 'gxde-ai-core/skills/install',
+              remove: 'gxde-ai-core/skills/remove',
+              setEnabled: 'gxde-ai-core/skills/setEnabled',
+            },
             searchKeys: {
               list: 'gxde-ai-core/search/keys/list',
               update: 'gxde-ai-core/search/keys/update',
@@ -244,6 +251,14 @@ export class GeminiAgent {
         await updateSearchKey(parsed.data.provider, parsed.data.key);
         return { saved: parsed.data.key !== null };
       }
+      case 'gxde-ai-core/skills/list':
+      case 'gxde-ai-core/skills/install':
+      case 'gxde-ai-core/skills/remove':
+      case 'gxde-ai-core/skills/setEnabled':
+        return handleSkillsRequest(
+          method.slice(method.lastIndexOf('/') + 1),
+          params ?? {},
+        );
       case 'gxde-ai-core/auth/providers/list':
         return this.listProviderAccounts();
       case 'gxde-ai-core/auth/providers/billing': {

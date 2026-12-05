@@ -32,6 +32,7 @@ toolName = [
   "glob",
   "grep_search",
   "list_directory",
+  "list_skills",
   "read_file",
   "google_web_search",
   "codebase_investigator",

@@ -1,6 +1,7 @@
 /**
  * @license
  * Copyright 2025 Google LLC
+ * Modifications Copyright 2026 CharOfString <root@charofstring.cc>
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -21,7 +22,38 @@ import type { Config } from '../config/config.js';
 import { ACTIVATE_SKILL_TOOL_NAME } from './tool-names.js';
 import { ToolErrorType } from './tool-error.js';
 import { getActivateSkillDefinition } from './definitions/coreTools.js';
+import type { ToolDefinition } from './definitions/types.js';
 import { resolveToolDeclaration } from './definitions/resolver.js';
+
+function skillDefinition(config: Config): ToolDefinition {
+  if (!config.getOnDemandSkills?.()) {
+    return getActivateSkillDefinition(
+      config
+        .getSkillManager()
+        .getSkills()
+        .map((skill) => skill.name),
+    );
+  }
+  return {
+    base: {
+      name: ACTIVATE_SKILL_TOOL_NAME,
+      description:
+        'Load instructions and resources for a currently enabled skill. Call list_skills to discover names and descriptions, then pass an exact returned name. Activation still follows the current permission policy.',
+      parametersJsonSchema: {
+        type: 'object',
+        properties: {
+          name: {
+            type: 'string',
+            description:
+              'Exact skill name returned by list_skills or the initial skill catalog.',
+          },
+        },
+        required: ['name'],
+        additionalProperties: false,
+      },
+    },
+  };
+}
 
 /**
  * Parameters for the ActivateSkill tool
@@ -167,9 +199,7 @@ export class ActivateSkillTool extends BaseDeclarativeTool<
     private config: Config,
     messageBus: MessageBus,
   ) {
-    const skills = config.getSkillManager().getSkills();
-    const skillNames = skills.map((s) => s.name);
-    const definition = getActivateSkillDefinition(skillNames);
+    const definition = skillDefinition(config);
 
     super(
       ActivateSkillTool.Name,
@@ -199,11 +229,6 @@ export class ActivateSkillTool extends BaseDeclarativeTool<
   }
 
   override getSchema(modelId?: string) {
-    const skills = this.config.getSkillManager().getSkills();
-    const skillNames = skills.map((s) => s.name);
-    return resolveToolDeclaration(
-      getActivateSkillDefinition(skillNames),
-      modelId,
-    );
+    return resolveToolDeclaration(skillDefinition(this.config), modelId);
   }
 }

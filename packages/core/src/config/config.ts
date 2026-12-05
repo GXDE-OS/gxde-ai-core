@@ -38,6 +38,7 @@ import { ListMcpResourcesTool } from '../tools/list-mcp-resources.js';
 import { GrepTool } from '../tools/grep.js';
 import { RipGrepTool, resolveRipgrepPath } from '../tools/ripGrep.js';
 import { GlobTool } from '../tools/glob.js';
+import { ListSkillsTool } from '../tools/list-skills.js';
 import { ActivateSkillTool } from '../tools/activate-skill.js';
 import { EditTool } from '../tools/edit.js';
 import { ShellTool } from '../tools/shell.js';
@@ -987,6 +988,7 @@ export class Config implements McpContext, AgentLoopContext {
   private agents: AgentSettings;
   private readonly enableEventDrivenScheduler: boolean;
   private readonly skillsSupport: boolean;
+  private onDemandSkills = false;
   private disabledSkills: string[];
   private readonly adminSkillsEnabled: boolean;
   private readonly experimentalAutoMemory: boolean;
@@ -2293,6 +2295,14 @@ export class Config implements McpContext, AgentLoopContext {
 
   getPromptRegistry(): PromptRegistry {
     return this.promptRegistry;
+  }
+
+  /** ACP announces the catalog once and uses a discovery tool on later turns. */
+  setOnDemandSkills(enabled: boolean): void {
+    this.onDemandSkills = enabled;
+  }
+  getOnDemandSkills(): boolean {
+    return this.onDemandSkills;
   }
 
   getSkillManager(): SkillManager {
@@ -4090,6 +4100,11 @@ export class Config implements McpContext, AgentLoopContext {
     maybeRegister(GlobTool, () =>
       registry.registerTool(new GlobTool(this, this.messageBus)),
     );
+    if (this.skillsSupport && this.adminSkillsEnabled) {
+      maybeRegister(ListSkillsTool, () =>
+        registry.registerTool(new ListSkillsTool(this, this.messageBus)),
+      );
+    }
     maybeRegister(ActivateSkillTool, () =>
       registry.registerTool(new ActivateSkillTool(this, this.messageBus)),
     );

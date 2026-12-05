@@ -349,3 +349,56 @@ and project-temp protections are not converted into external path permissions.
 This flow does not change filesystem MCP servers' independent allowed-directory
 lists or grant shell access. Use the built-in tools for the approved source
 path; an MCP server may still reject it under that server's own configuration.
+
+## GXDE Skill registration
+
+Desktop callers can manage skills over the following extension methods (also
+advertised in `initialize.agentCapabilities._meta['gxde-ai-core'].skills`):
+
+| Method                           | Parameters                              |
+| -------------------------------- | --------------------------------------- |
+| `gxde-ai-core/skills/list`       | `scope`, optional `workspace`           |
+| `gxde-ai-core/skills/install`    | above plus `source`, optional `subpath` |
+| `gxde-ai-core/skills/setEnabled` | above plus `name`, `enabled`            |
+| `gxde-ai-core/skills/remove`     | above plus `name`                       |
+
+`scope` defaults to `user`. `workspace` scope requires an existing absolute
+workspace directory supplied by the caller; operations never change the process
+working directory. Installation accepts a local directory or `SKILL.md` path, a
+`.skill` archive, or a Git repository URL (with optional `subpath` for a
+repository subdirectory), and copies the skill and bundled resources into Core's
+standard skills directory for that scope. Duplicate names are rejected rather
+than overwritten. Removing an installed skill preserves its original source.
+Skills discovered through `.agents/skills` can be toggled, but must be removed
+at their source.
+
+The list includes `name`, `description`, `location`, `managed`, and `enabled`.
+`enabled` refers to the disabled list in the selected scope. Other scopes and
+existing workspace trust/admin policies still apply to actual activation. The
+registration API does not grant workspace trust or expose an install tool to the
+model. Existing sessions refresh their skill catalog and activation tool before
+the next turn after a registration change, including retries, without discarding
+chat history or changing a running tool round.
+
+### On-demand discovery for the agent
+
+ACP sessions receive an enabled-skill catalog (names and descriptions only) in
+turn-scoped `context_injector` context on their first model request. This
+composes with caller-supplied context, and does not add messages to the
+transcript. Every subsequent turn keeps short discovery guidance in the system
+prompt:
+
+- `list_skills({query?: string})` returns currently available names and
+  descriptions. It is read-only, filters by case-insensitive substring, and uses
+  the session's effective catalog, including workspace trust and disabled-skill
+  rules.
+- `activate_skill({name: string})` loads a chosen skill's instructions and
+  resources under the existing activation permission policy.
+
+The full catalog is not repeated in later system prompts or activation tool
+schemas. New/loaded sessions get their own initial announcement; compaction can
+recover the catalog through `list_skills`. A failed initial model request keeps
+its announcement for retry. Internal commands do not consume the initial
+announcement. Registration changes refresh the catalog before a later turn so
+the discovery tool sees them. The ordinary interactive CLI retains its existing
+catalog presentation.

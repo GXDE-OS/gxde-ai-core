@@ -174,6 +174,12 @@ describe('GeminiAgent - RPC Dispatcher', () => {
           scope: 'turn',
           persisted: false,
         },
+        skills: {
+          list: 'gxde-ai-core/skills/list',
+          install: 'gxde-ai-core/skills/install',
+          remove: 'gxde-ai-core/skills/remove',
+          setEnabled: 'gxde-ai-core/skills/setEnabled',
+        },
         searchKeys: {
           list: 'gxde-ai-core/search/keys/list',
           update: 'gxde-ai-core/search/keys/update',

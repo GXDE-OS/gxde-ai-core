@@ -16,6 +16,9 @@ import {
   type MockInstance,
 } from 'vitest';
 import { Session } from './acpSession.js';
+import { skillsRevision } from './acpSkills.js';
+
+vi.mock('./acpSkills.js', () => ({ skillsRevision: vi.fn(() => 0) }));
 import type * as acp from '@agentclientprotocol/sdk';
 import {
   ReadManyFilesTool,
@@ -104,6 +107,7 @@ describe('Session', () => {
   >;
 
   beforeEach(() => {
+    vi.mocked(skillsRevision).mockReturnValue(0);
     mockChat = {
       sendMessageStream: vi.fn(),
       addHistory: vi.fn(),
@@ -131,6 +135,7 @@ describe('Session', () => {
     } as unknown as Mocked<MessageBus>;
     mockSendMessageStream = vi.fn();
     mockConfig = {
+      reloadSkills: vi.fn().mockResolvedValue(undefined),
       getModel: vi.fn().mockReturnValue('gemini-pro'),
       getActiveModel: vi.fn().mockReturnValue('gemini-pro'),
       getModelRouterService: vi.fn().mockReturnValue({
@@ -595,7 +600,7 @@ describe('Session', () => {
       'You are a helpful assistant. You are qwen3-max. We are setting up the context for our chat.',
     );
     expect(requestParts[0].text).toContain(
-      "Today's date is 2026年11月5日星期四 (formatted according to the user's locale).",
+      `Today's date is ${new Date('2026-11-05T12:00:00').toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} (formatted according to the user's locale).`,
     );
     expect(requestParts[0].text).toContain(
       `My operating system is: ${process.platform}.`,
@@ -777,6 +782,94 @@ describe('Session', () => {
         content: { type: 'text', text: ' user' },
       },
     });
+  });
+
+  it('keeps the initial skill announcement when an internal command runs before the first model request', async () => {
+    mockConfig.getOnDemandSkills = vi.fn().mockReturnValue(true);
+    mockConfig.getSkillManager = vi.fn().mockReturnValue({
+      getSkills: () => [
+        { name: 'command-skill', description: 'Available after commands' },
+      ],
+    } as ReturnType<Config['getSkillManager']>);
+    const command = vi
+      .spyOn(
+        session as unknown as {
+          handleCommand: (...args: unknown[]) => Promise<boolean>;
+        },
+        'handleCommand',
+      )
+      .mockResolvedValue(true);
+    await session.prompt({
+      sessionId: 'session-1',
+      prompt: [{ type: 'text', text: '/memory show' }],
+    });
+    expect(mockSendMessageStream).not.toHaveBeenCalled();
+    command.mockRestore();
+    let context = '';
+    mockSendMessageStream.mockImplementation(() => {
+      context = getInjectedTurnContext() ?? '';
+      return createMockStream([]);
+    });
+    await session.prompt({
+      sessionId: 'session-1',
+      prompt: [{ type: 'text', text: 'Hello' }],
+    });
+    expect(context).toContain('Initial available skills');
+    expect(context).toContain('command-skill');
+  });
+
+  it('announces skills once per conversation, composes caller context and never writes the catalog into history', async () => {
+    mockConfig.getOnDemandSkills = vi.fn().mockReturnValue(true);
+    mockConfig.getSkillManager = vi.fn().mockReturnValue({
+      getSkills: () => [
+        {
+          name: 'ui-skill',
+          description: 'Use for UI work',
+          body: 'Hidden body',
+        },
+      ],
+    } as ReturnType<Config['getSkillManager']>);
+    const injected: string[] = [];
+    mockSendMessageStream.mockImplementation(() => {
+      injected.push(getInjectedTurnContext() ?? '');
+      return createMockStream([]);
+    });
+    await session.prompt({
+      sessionId: 'session-1',
+      prompt: [{ type: 'text', text: 'Hello' }],
+      _meta: { 'gxde-ai-core/context_injector': { text: 'Caller memory' } },
+    });
+    expect(injected[0]).toContain('Initial available skills');
+    expect(injected[0]).toContain('ui-skill');
+    expect(injected[0]).toContain('Caller memory');
+    expect(injected[0]).not.toContain('Hidden body');
+    await session.prompt({
+      sessionId: 'session-1',
+      prompt: [{ type: 'text', text: 'Continue' }],
+    });
+    expect(injected[1]).not.toContain('Initial available skills');
+    expect(injected[1]).not.toContain('Caller memory');
+    expect(
+      JSON.stringify(mockSendMessageStream.mock.calls.map((call) => call[0])),
+    ).not.toContain('ui-skill');
+  });
+
+  it('reloads registered skills once before the next turn without replacing chat history', async () => {
+    mockConfig.reloadSkills = vi.fn().mockResolvedValue(undefined);
+    vi.mocked(skillsRevision).mockReturnValue(1);
+    mockSendMessageStream.mockImplementation(() => createMockStream([]));
+    const prompt = {
+      sessionId: 'session-1',
+      prompt: [{ type: 'text' as const, text: 'Continue' }],
+    };
+    await session.prompt(prompt);
+    expect(mockConfig.reloadSkills).toHaveBeenCalledTimes(1);
+    expect(mockConfig.reloadSkills.mock.invocationCallOrder[0]).toBeLessThan(
+      mockSendMessageStream.mock.invocationCallOrder[0],
+    );
+    await session.prompt(prompt);
+    expect(mockConfig.reloadSkills).toHaveBeenCalledTimes(1);
+    expect(mockChat.setHistory).not.toHaveBeenCalled();
   });
 
   it('should pass current session information directly onto geminiClient.sendMessageStream', async () => {

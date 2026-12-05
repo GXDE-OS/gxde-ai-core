@@ -180,6 +180,27 @@ describe('PromptProvider', () => {
     );
   });
 
+  it('keeps ACP skill discovery guidance in the system prompt without repeating the catalog', () => {
+    mockConfig.getOnDemandSkills = vi.fn().mockReturnValue(true);
+    vi.mocked(mockConfig.toolRegistry.getAllToolNames).mockReturnValue([
+      'list_skills',
+      'activate_skill',
+    ]);
+    vi.mocked(mockConfig.getSkillManager().getSkills).mockReturnValue([
+      {
+        name: 'session-skill',
+        description: 'Unique catalog description',
+        location: '/scope/SKILL.md',
+        body: 'Private full instructions',
+      },
+    ]);
+    const prompt = new PromptProvider().getCoreSystemPrompt(mockConfig);
+    expect(prompt).toContain('Call list_skills');
+    expect(prompt).toContain('activate_skill');
+    expect(prompt).not.toContain('Unique catalog description');
+    expect(prompt).not.toContain('<available_skills>');
+  });
+
   it('directs network and empty-result failures to the available DashScope tool', () => {
     const names = vi.mocked(mockConfig.toolRegistry.getAllToolNames);
     const provider = new PromptProvider();

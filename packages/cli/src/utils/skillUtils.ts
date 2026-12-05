@@ -1,6 +1,7 @@
 /**
  * @license
  * Copyright 2026 Google LLC
+ * Modifications Copyright 2026 CharOfString <root@charofstring.cc>
  * SPDX-License-Identifier: Apache-2.0
  */
 
@@ -99,6 +100,7 @@ export async function installSkill(
     skills: SkillDefinition[],
     targetDir: string,
   ) => Promise<boolean> = () => Promise.resolve(true),
+  workspaceDir: string = process.cwd(),
 ): Promise<Array<{ name: string; location: string }>> {
   let sourcePath = source;
   let tempDirToClean: string | undefined = undefined;
@@ -161,7 +163,6 @@ export async function installSkill(
       );
     }
 
-    const workspaceDir = process.cwd();
     const storage = new Storage(workspaceDir);
     const targetDir =
       scope === 'workspace'
@@ -292,8 +293,8 @@ export async function linkSkill(
 export async function uninstallSkill(
   name: string,
   scope: 'user' | 'workspace',
+  workspaceDir: string = process.cwd(),
 ): Promise<{ location: string } | null> {
-  const workspaceDir = process.cwd();
   const storage = new Storage(workspaceDir);
   const targetDir =
     scope === 'workspace'

@@ -400,6 +400,8 @@ export class AcpSessionManager {
       ...(supportsQuestions ? { acpAskUser: true } : {}),
     });
 
+    config.setOnDemandSkills?.(true);
+
     createPolicyUpdater(
       config.getPolicyEngine(),
       config.messageBus,

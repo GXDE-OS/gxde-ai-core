@@ -5,10 +5,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { skillsRevision } from './acpSkills.js';
 import { authorizeExternalRead } from './externalReadAccess.js';
 import {
   UsageLedger,
   context_injector,
+  getInjectedTurnContext,
+  skillDiscoveryContext,
   WRITE_TODOS_TOOL_NAME,
   AGENT_TOOL_NAME,
   isSubagentProgress,
@@ -100,6 +103,9 @@ export class Session {
   private readonly childApprovals = new Set<string>();
   private readonly deniedExternalReads = new Set<string>();
   private pendingPrompt: AbortController | null = null;
+  // A registration may race with session creation after initial discovery.
+  private loadedSkillsRevision = -1;
+  private skillsAnnounced = false;
   private failedRequest?: {
     parts: Part[];
     history: ReturnType<GeminiChat['getHistoryTurns']>;
@@ -599,7 +605,28 @@ export class Session {
     this.pendingPrompt = pendingSend;
 
     await this.context.config.waitForMcpInit();
+    const revision = skillsRevision();
+    if (revision !== this.loadedSkillsRevision) {
+      await this.context.config.reloadSkills();
+      this.loadedSkillsRevision = revision;
+    }
 
+    const context = this.context.config.getOnDemandSkills?.()
+      ? skillDiscoveryContext(
+          this.context.config.getSkillManager().getSkills(),
+          !this.skillsAnnounced,
+        )
+      : '';
+    return context_injector(
+      [getInjectedTurnContext(), context].filter(Boolean).join('\n\n'),
+      () => this.promptPrepared(params, pendingSend),
+    );
+  }
+
+  private async promptPrepared(
+    params: acp.PromptRequest,
+    pendingSend: AbortController,
+  ): Promise<acp.PromptResponse> {
     const retry = params._meta?.['gxde-ai-core/retry'] === true;
     if (!retry) this.deniedExternalReads.clear();
     const checkpoint = retry ? this.failedRequest : undefined;
@@ -860,6 +887,7 @@ export class Session {
               break;
           }
         }
+        if (!pendingSend.signal.aborted) this.skillsAnnounced = true;
       } catch (error) {
         if (
           !pendingSend.signal.aborted &&

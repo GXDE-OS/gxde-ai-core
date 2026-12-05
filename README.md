@@ -426,3 +426,8 @@ ACP supports streamed `invoke_agent` delegation with child tool approvals,
 bounded read-only concurrency, current-provider defaults and per-tool Code file
 rewind. AI See keeps expandable child activity and results within the parent
 conversation. See [subagents](docs/core/subagents.md#gxde-ai-see-and-acp).
+
+Skill registration is available to desktop callers through the scoped ACP
+`gxde-ai-core/skills/*` methods. See
+[Skill registration](docs/cli/acp-mode.md#gxde-skill-registration) for
+installation sources, enable/disable operations and next-turn refresh.

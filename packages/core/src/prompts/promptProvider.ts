@@ -5,6 +5,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { SKILL_DISCOVERY_HINT } from '../skills/skillContext.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
@@ -65,6 +66,7 @@ export class PromptProvider {
     const isPlanMode = approvalMode === ApprovalMode.PLAN;
     const isYoloMode = approvalMode === ApprovalMode.YOLO;
     const skills = context.config.getSkillManager().getSkills();
+    const catalogSkills = context.config.getOnDemandSkills?.() ? [] : skills;
     const toolNames = context.toolRegistry.getAllToolNames();
     const isTopicUpdateNarrationEnabled =
       topicUpdateNarrationOverride ??
@@ -122,7 +124,7 @@ export class PromptProvider {
       }
       basePrompt = fs.readFileSync(systemMdPath, 'utf8');
       const skillsPrompt = activeSnippets.renderAgentSkills(
-        skills.map((s) => ({
+        catalogSkills.map((s) => ({
           name: s.name,
           description: s.description,
           location: s.location,
@@ -170,12 +172,12 @@ export class PromptProvider {
         agentSkills: this.withSection(
           'agentSkills',
           () =>
-            skills.map((s) => ({
+            catalogSkills.map((s) => ({
               name: s.name,
               description: s.description,
               location: s.location,
             })),
-          skills.length > 0,
+          catalogSkills.length > 0,
         ),
         taskTracker: trackerDir,
         hookContext: isSectionEnabled('hookContext') || undefined,
@@ -283,6 +285,16 @@ export class PromptProvider {
     ) {
       basePrompt +=
         '\n\n## Subagent delegation\nUse `invoke_agent` to delegate a self-contained investigation or clearly scoped implementation subtask when it helps a multi-step request. Select a registered agent from the list above; `codebase_investigator` is read-only, `generalist` can implement scoped changes, and `cli_help` answers Core documentation questions. Give the objective, relevant paths, constraints and expected result explicitly: children have their own context, not the full chat. Keep simple work local. Do not delegate overlapping writes or create agents just to repeat your own work. Check each returned result, integrate it, and maintain the task board. Children inherit the current provider and permissions; permission requests must be answered by the user. If a child is blocked, handle the blocker rather than retrying it indefinitely. Cancelling this turn also stops its child work.';
+    }
+
+    if (
+      context.config.getOnDemandSkills?.() &&
+      enabledToolNames.has('list_skills')
+    ) {
+      basePrompt += `
+
+## Skill discovery
+${SKILL_DISCOVERY_HINT}`;
     }
 
     // --- Finalization (Shell) ---

@@ -157,6 +157,7 @@ export * from './services/trackerTypes.js';
 export * from './services/keychainService.js';
 export * from './services/keychainTypes.js';
 export * from './skills/skillManager.js';
+export * from './skills/skillContext.js';
 export * from './skills/skillLoader.js';
 
 // Export IDE specific logic
