@@ -1,3 +1,9 @@
+gxde-ai-core (1.0.3-beta2) unstable; urgency=medium
+
+  * 引导所有模型优先使用 web_fetch 读取网页，保留必要的 shell 回退
+
+ -- CharOfString <root@charofstring.cc>  Sun, 06 Dec 2026 09:43:17 -0600
+
 gxde-ai-core (1.0.3-beta1) unstable; urgency=medium
 
   * 新增Skill管理
