@@ -214,6 +214,19 @@ describe('PromptProvider', () => {
     );
   });
 
+  it('recommends web_fetch only when registered, regardless of provider', () => {
+    const names = vi.mocked(mockConfig.toolRegistry.getAllToolNames);
+    names.mockReturnValue(['web_fetch']);
+    const prompt = new PromptProvider().getCoreSystemPrompt(mockConfig);
+    expect(prompt).toContain('prefer `web_fetch` over shell commands');
+    expect(prompt).toContain('including DeepSeek');
+    expect(prompt).toContain('custom headers/authentication');
+    names.mockReturnValue([]);
+    expect(new PromptProvider().getCoreSystemPrompt(mockConfig)).not.toContain(
+      'prefer `web_fetch` over shell commands',
+    );
+  });
+
   it('should handle multiple context filenames in the system prompt', () => {
     vi.mocked(getAllGeminiMdFilenames).mockReturnValue([
       DEFAULT_CONTEXT_FILENAME,
