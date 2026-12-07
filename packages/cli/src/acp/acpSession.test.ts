@@ -22,6 +22,9 @@ vi.mock('./acpSkills.js', () => ({ skillsRevision: vi.fn(() => 0) }));
 import type * as acp from '@agentclientprotocol/sdk';
 import {
   ReadManyFilesTool,
+  ApprovalMode,
+  resolveAtCommandPath,
+  processSingleFileContent,
   getInjectedTurnContext,
   type GeminiChat,
   type Config,
@@ -67,6 +70,7 @@ vi.mock(
       ReadManyFilesTool: vi.fn(),
       logToolCall: vi.fn(),
       processSingleFileContent: vi.fn(),
+      resolveAtCommandPath: vi.fn(actual.resolveAtCommandPath),
     };
   },
 );
@@ -440,6 +444,66 @@ describe('Session', () => {
     ).rejects.toThrow('No interrupted model request');
     expect(mockSendMessageStream).toHaveBeenCalledTimes(3);
   });
+
+  it.each([ApprovalMode.DEFAULT, ApprovalMode.YOLO])(
+    'authorizes an external file attachment using the current %s mode',
+    async (mode) => {
+      const external = '/external/source.txt';
+      const grants = new Set<string>();
+      mockConfig.getApprovalMode.mockReturnValue(mode);
+      Object.assign(mockConfig, {
+        storage: { getProjectTempDir: () => '/core-temp' },
+      });
+      mockConfig.validatePathAccess.mockImplementation((file, check) =>
+        check === 'read' && grants.has(file) ? null : 'Path not in workspace',
+      );
+      vi.mocked(
+        mockConfig.getWorkspaceContext().addReadOnlyPath,
+      ).mockImplementation((file) => {
+        grants.add(file);
+      });
+      vi.mocked(path.resolve).mockImplementation((...parts) => parts.at(-1)!);
+      vi.mocked(fs.realpath).mockImplementation(async (file) =>
+        file.toString(),
+      );
+      vi.mocked(fs.stat).mockResolvedValue({
+        isFile: () => true,
+        isDirectory: () => false,
+      } as Awaited<ReturnType<typeof fs.stat>>);
+      vi.mocked(resolveAtCommandPath).mockResolvedValueOnce({
+        status: 'unauthorized',
+        absolutePath: external,
+        error: 'Path not in workspace',
+      });
+      vi.mocked(processSingleFileContent).mockResolvedValueOnce({
+        llmContent: 'External source fixture',
+        returnDisplay: '',
+      });
+      mockConnection.requestPermission.mockResolvedValue({
+        outcome: { outcome: 'selected', optionId: 'external-read/allow' },
+      });
+      mockSendMessageStream.mockReturnValue(createMockStream([]));
+      await session.prompt({
+        sessionId: 'session-1',
+        prompt: [
+          {
+            type: 'resource_link',
+            uri: 'file://' + external,
+            name: 'source.txt',
+            mimeType: 'text/plain',
+          },
+        ],
+      });
+      expect(mockConnection.requestPermission).toHaveBeenCalledTimes(
+        mode === ApprovalMode.YOLO ? 0 : 1,
+      );
+      expect(grants.has(external)).toBe(true);
+      expect(JSON.stringify(mockSendMessageStream.mock.calls[0][0])).toContain(
+        'External source fixture',
+      );
+      expect(mockConfig.validatePathAccess(external, 'write')).not.toBeNull();
+    },
+  );
 
   it('preserves an ACP embedded PDF as native document bytes', async () => {
     const data = Buffer.from('%PDF-1.7\n%%EOF').toString('base64');

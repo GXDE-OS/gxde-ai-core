@@ -8,6 +8,7 @@ import path from 'node:path';
 import * as fs from 'node:fs/promises';
 import {
   type Config,
+  ApprovalMode,
   GLOB_TOOL_NAME,
   GREP_TOOL_NAME,
   LS_TOOL_NAME,
@@ -80,46 +81,55 @@ export async function authorizeExternalRead(
       throw new Error(
         `External read path is not a file or directory: ${canonical}`,
       );
-    const response = RequestPermissionResponseSchema.parse(
-      await connection.requestPermission({
-        sessionId,
-        toolCall: {
-          toolCallId: callId,
-          status: 'pending',
-          kind: 'read',
-          title: `Read outside workspace: ${canonical}`,
-          rawInput: args,
-          content: [
-            {
-              type: 'content',
-              content: {
-                type: 'text',
-                text: `Allow reading ${stat.isDirectory() ? 'this directory and its descendants' : 'this file'} for this session?\n${canonical}\nThis does not grant write access or change filesystem MCP server permissions.`,
+    // Use the live mode for each path so session/set_mode takes effect without
+    // recreating the conversation. A read grant is still required by the tool.
+    if (config.getApprovalMode() !== ApprovalMode.YOLO) {
+      const response = RequestPermissionResponseSchema.parse(
+        await connection.requestPermission({
+          sessionId,
+          toolCall: {
+            toolCallId: callId,
+            status: 'pending',
+            kind: 'read',
+            title: `Read outside workspace: ${canonical}`,
+            rawInput: args,
+            content: [
+              {
+                type: 'content',
+                content: {
+                  type: 'text',
+                  text: `Allow reading ${stat.isDirectory() ? 'this directory and its descendants' : 'this file'} for this session?\n${canonical}\nThis does not grant write access or change filesystem MCP server permissions.`,
+                },
               },
+            ],
+            locations: [{ path: canonical }],
+          },
+          options: [
+            {
+              optionId: 'external-read/allow',
+              kind: 'allow_once',
+              name: 'Allow read access for this session',
+            },
+            {
+              optionId: 'external-read/deny',
+              kind: 'reject_once',
+              name: 'Deny',
             },
           ],
-          locations: [{ path: canonical }],
-        },
-        options: [
-          {
-            optionId: 'external-read/allow',
-            kind: 'allow_once',
-            name: 'Allow read access for this session',
-          },
-          { optionId: 'external-read/deny', kind: 'reject_once', name: 'Deny' },
-        ],
-      }),
-    );
-    if (signal.aborted) throw new Error('Read access request cancelled.');
-    if (
-      response.outcome.outcome !== 'selected' ||
-      response.outcome.optionId !== 'external-read/allow'
-    ) {
-      denied.add(canonical);
-      throw new Error(
-        `Read access denied for ${canonical}. Do not retry this path in this turn.`,
+        }),
       );
+      if (signal.aborted) throw new Error('Read access request cancelled.');
+      if (
+        response.outcome.outcome !== 'selected' ||
+        response.outcome.optionId !== 'external-read/allow'
+      ) {
+        denied.add(canonical);
+        throw new Error(
+          `Read access denied for ${canonical}. Do not retry this path in this turn.`,
+        );
+      }
     }
+    if (signal.aborted) throw new Error('Read access request cancelled.');
     workspace.addReadOnlyPath(canonical);
     const remainingError = config.validatePathAccess(canonical, 'read');
     if (remainingError) throw new Error(remainingError);

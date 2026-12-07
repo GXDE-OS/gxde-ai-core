@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import type { Config } from '@google/gemini-cli-core';
+import { ApprovalMode, type Config } from '@google/gemini-cli-core';
 import type * as acp from '@agentclientprotocol/sdk';
 import { authorizeExternalRead } from './externalReadAccess.js';
 
@@ -43,6 +43,7 @@ describe('external read authorization', () => {
     });
     config = {
       getTargetDir: () => target,
+      getApprovalMode: vi.fn().mockReturnValue(ApprovalMode.DEFAULT),
       storage: { getProjectTempDir: () => temp },
       getWorkspaceContext: () => ({
         getDirectories: () => [target],
@@ -74,6 +75,73 @@ describe('external read authorization', () => {
       abort,
       denied,
     );
+
+  it.each([
+    'read_file',
+    'glob',
+    'grep_search',
+    'list_directory',
+    'read_many_files',
+  ])(
+    'automatically grants external reads in YOLO mode for %s without widening write access',
+    async (name) => {
+      vi.mocked(config.getApprovalMode).mockReturnValue(ApprovalMode.YOLO);
+      const file = path.join(source, 'Test.java');
+      await fs.writeFile(file, 'fixture');
+      const args =
+        name === 'read_file'
+          ? { file_path: file }
+          : name === 'read_many_files'
+            ? { include: [path.join(source, '**', '*.java')] }
+            : { dir_path: source };
+      await authorize(name, args);
+      expect(requestPermission).not.toHaveBeenCalled();
+      expect(config.validatePathAccess(file, 'read')).toBeNull();
+      expect(config.validatePathAccess(file, 'write')).not.toBeNull();
+      expect(
+        config.validatePathAccess(path.join(root, 'unrelated'), 'read'),
+      ).not.toBeNull();
+    },
+  );
+
+  it.each([ApprovalMode.DEFAULT, ApprovalMode.AUTO_EDIT, ApprovalMode.PLAN])(
+    'still requests authorization in %s mode',
+    async (mode) => {
+      vi.mocked(config.getApprovalMode).mockReturnValue(mode);
+      await authorize('list_directory', { dir_path: source });
+      expect(requestPermission).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('uses the current mode after changes in the same session', async () => {
+    await authorize('list_directory', { dir_path: source });
+    vi.mocked(config.getApprovalMode).mockReturnValue(ApprovalMode.YOLO);
+    const second = path.join(root, 'second');
+    const third = path.join(root, 'third');
+    await fs.mkdir(second);
+    await fs.mkdir(third);
+    await authorize('list_directory', { dir_path: second });
+    expect(requestPermission).toHaveBeenCalledTimes(1);
+    vi.mocked(config.getApprovalMode).mockReturnValue(ApprovalMode.DEFAULT);
+    await authorize('list_directory', { dir_path: third });
+    expect(requestPermission).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves explicit denials and cancellation even in YOLO mode', async () => {
+    vi.mocked(config.getApprovalMode).mockReturnValue(ApprovalMode.YOLO);
+    denied.add(source);
+    await expect(
+      authorize('list_directory', { dir_path: source }),
+    ).rejects.toThrow('denied');
+    denied.clear();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      authorize('list_directory', { dir_path: source }, controller.signal),
+    ).rejects.toThrow('cancelled');
+    expect(requestPermission).not.toHaveBeenCalled();
+    expect(grants.size).toBe(0);
+  });
 
   it('grants only the requested source tree and reuses it for subsequent readers', async () => {
     await authorize('glob', { dir_path: source, pattern: '**/*.java' });
@@ -137,13 +205,17 @@ describe('external read authorization', () => {
     expect(grants.size).toBe(0);
   });
 
-  it('preserves internal workspace and temp protections', async () => {
-    vi.spyOn(config, 'validatePathAccess').mockReturnValue('protected path');
-    await authorize('list_directory', { dir_path: target });
-    await authorize('list_directory', { dir_path: temp });
-    expect(requestPermission).not.toHaveBeenCalled();
-    expect(grants.size).toBe(0);
-  });
+  it.each([ApprovalMode.DEFAULT, ApprovalMode.YOLO])(
+    'preserves internal workspace and temp protections in %s mode',
+    async (mode) => {
+      vi.mocked(config.getApprovalMode).mockReturnValue(mode);
+      vi.spyOn(config, 'validatePathAccess').mockReturnValue('protected path');
+      await authorize('list_directory', { dir_path: target });
+      await authorize('list_directory', { dir_path: temp });
+      expect(requestPermission).not.toHaveBeenCalled();
+      expect(grants.size).toBe(0);
+    },
+  );
 
   it('preserves temp protections when the temp root is a symlink', async () => {
     const actualTemp = temp;
@@ -171,6 +243,19 @@ describe('external read authorization', () => {
       include: [path.join(source, '**', '*.java')],
     });
     expect([...grants]).toEqual([source]);
+  });
+
+  it('does not record a denial when a permission response arrives after abort', async () => {
+    const controller = new AbortController();
+    requestPermission.mockImplementation(async () => {
+      controller.abort();
+      return { outcome: { outcome: 'cancelled' } };
+    });
+    await expect(
+      authorize('list_directory', { dir_path: source }, controller.signal),
+    ).rejects.toThrow('cancelled');
+    expect(grants.size).toBe(0);
+    expect(denied.size).toBe(0);
   });
 
   it('does not grant access after cancellation during the permission request', async () => {

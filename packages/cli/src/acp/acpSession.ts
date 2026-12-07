@@ -33,6 +33,7 @@ import {
   debugLogger,
   ReadManyFilesTool,
   LS_TOOL_NAME,
+  READ_FILE_TOOL_NAME,
   partListUnionToString,
   type AgentLoopContext,
   updatePolicy,
@@ -1610,14 +1611,16 @@ export class Session {
       ) {
         try {
           const stats = await fs.stat(absolutePath);
-          if (stats.isDirectory()) {
+          if (stats.isDirectory() || stats.isFile()) {
             await authorizeExternalRead(
-              LS_TOOL_NAME,
-              { dir_path: absolutePath },
+              stats.isDirectory() ? LS_TOOL_NAME : READ_FILE_TOOL_NAME,
+              stats.isDirectory()
+                ? { dir_path: absolutePath }
+                : { file_path: absolutePath },
               this.context.config,
               this.connection,
               this.id,
-              `resolve-directory-${randomUUID()}`,
+              `resolve-prompt-${randomUUID()}`,
               abortSignal,
               this.deniedExternalReads,
             );
@@ -1625,68 +1628,6 @@ export class Session {
               absolutePath,
               'read',
             );
-          }
-          if (stats.isFile()) {
-            const syntheticCallId = `resolve-prompt-${pathName}-${randomUUID()}`;
-            const params = {
-              sessionId: this.id,
-              options: [
-                {
-                  optionId: ToolConfirmationOutcome.ProceedOnce,
-                  name: 'Allow once',
-                  kind: 'allow_once',
-                },
-                {
-                  optionId: ToolConfirmationOutcome.Cancel,
-                  name: 'Deny',
-                  kind: 'reject_once',
-                },
-              ] as acp.PermissionOption[],
-              toolCall: {
-                toolCallId: syntheticCallId,
-                status: 'pending',
-                title: `Allow access to absolute path: ${pathName}`,
-                content: [
-                  {
-                    type: 'content',
-                    content: {
-                      type: 'text',
-                      text: `The Agent needs access to read an attached file outside your workspace: ${pathName}`,
-                    },
-                  },
-                ],
-                locations: [],
-                kind: 'read',
-              },
-            };
-
-            const output = RequestPermissionResponseSchema.parse(
-              await this.connection.requestPermission(params),
-            );
-
-            const outcome =
-              output.outcome.outcome === 'cancelled'
-                ? ToolConfirmationOutcome.Cancel
-                : z
-                    .nativeEnum(ToolConfirmationOutcome)
-                    .parse(output.outcome.optionId);
-
-            if (outcome === ToolConfirmationOutcome.ProceedOnce) {
-              this.context.config
-                .getWorkspaceContext()
-                .addReadOnlyPath(absolutePath);
-              validationError = null;
-            } else {
-              this.deniedExternalReads.add(await fs.realpath(absolutePath));
-              this.debug(
-                `Direct read authorization denied for absolute path ${pathName}`,
-              );
-              directContents.push({
-                spec: pathName,
-                content: `[Warning: Access to absolute path \`${pathName}\` denied by user.]`,
-              });
-              continue;
-            }
           }
         } catch (error) {
           this.debug(
