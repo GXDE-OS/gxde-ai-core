@@ -1007,14 +1007,18 @@ describe('Session', () => {
   });
 
   it.each([
-    { type: 'MAX_TOKENS_EXCEEDED', reason: 'MAX_TOKENS' },
+    {
+      type: 'MAX_TOKENS_EXCEEDED',
+      reason: 'MAX_TOKENS',
+      stopReason: 'max_tokens',
+    },
     { type: 'SAFETY_BLOCKED', reason: 'SAFETY' },
     { type: 'RECITATION_BLOCKED', reason: 'RECITATION' },
     { type: 'OTHER_BLOCKED', reason: 'OTHER' },
     { type: 'THINKING_ONLY_RESPONSE', reason: 'STOP' },
   ])(
     'should gracefully handle InvalidStreamError with type $type in ACP session',
-    async ({ type, reason }) => {
+    async ({ type, reason, stopReason = 'end_turn' }) => {
       const error = new InvalidStreamError(
         `Stream failed with ${reason}`,
         type as InvalidStreamError['type'],
@@ -1037,7 +1041,123 @@ describe('Session', () => {
         prompt: [{ type: 'text', text: 'Hi' }],
       });
 
-      expect(result).toMatchObject({ stopReason: 'end_turn' });
+      expect(result).toMatchObject({ stopReason });
+    },
+  );
+
+  const reply = (value: string) =>
+    createMockStream([{ type: GeminiEventType.Content, value }]);
+  async function* cutOff(
+    value: string,
+  ): AsyncGenerator<ServerGeminiStreamEvent> {
+    yield { type: GeminiEventType.Content, value };
+    yield {
+      type: GeminiEventType.Finished,
+      value: { reason: FinishReason.MAX_TOKENS, usageMetadata: undefined },
+    };
+  }
+  const ask = (text: string) =>
+    session.prompt({
+      sessionId: 'session-1',
+      prompt: [{ type: 'text', text }],
+    });
+
+  it('continues a response cut off at the output limit', async () => {
+    mockSendMessageStream
+      .mockReturnValueOnce(cutOff('Now I will write'))
+      .mockReturnValueOnce(reply('done'));
+    expect(await ask('Fix it')).toMatchObject({ stopReason: 'end_turn' });
+    expect(mockSendMessageStream).toHaveBeenCalledTimes(2);
+    expect(mockSendMessageStream.mock.calls[1][0]).toEqual([
+      { text: expect.stringContaining('cut off at the output token limit') },
+    ]);
+  });
+
+  it('reports max_tokens when continuing does not help', async () => {
+    mockSendMessageStream.mockImplementation(() => cutOff('more'));
+    expect(await ask('Fix it')).toMatchObject({ stopReason: 'max_tokens' });
+    expect(mockSendMessageStream).toHaveBeenCalledTimes(4);
+  });
+
+  it('carries a cancelled request into the next prompt once', async () => {
+    const history = [
+      { id: 'a', content: { role: 'model', parts: [{ text: 'earlier' }] } },
+    ];
+    mockChat.getHistoryTurns.mockReturnValue(history);
+    mockSendMessageStream
+      .mockImplementationOnce(async function* () {
+        yield { type: GeminiEventType.Content, value: 'partial' };
+        await session.cancelPendingPrompt();
+        yield { type: GeminiEventType.Content, value: 'late' };
+      })
+      .mockImplementation(() => reply('ok'));
+    expect(await ask('Original task')).toEqual({ stopReason: 'cancelled' });
+    await expect(
+      session.prompt({
+        sessionId: 'session-1',
+        prompt: [],
+        _meta: { 'gxde-ai-core/retry': true },
+      }),
+    ).rejects.toThrow('No interrupted model request');
+
+    await ask('continue');
+    expect(mockChat.setHistory).toHaveBeenCalledWith(history);
+    expect(mockSendMessageStream.mock.calls[1][0]).toEqual([
+      { text: 'Original task' },
+      { text: expect.stringContaining('interrupted') },
+      { text: 'continue' },
+    ]);
+
+    await ask('unrelated');
+    expect(mockSendMessageStream.mock.calls[2][0]).toEqual([
+      { text: 'unrelated' },
+    ]);
+  });
+
+  it('waits for the cancelled turn before starting the next one', async () => {
+    let release = () => {};
+    const slow = new Promise<void>((resolve) => (release = resolve));
+    mockSendMessageStream
+      .mockImplementationOnce(async function* () {
+        yield { type: GeminiEventType.Content, value: 'partial' };
+        await slow;
+        yield { type: GeminiEventType.Content, value: 'late' };
+      })
+      .mockImplementation(() => reply('ok'));
+    const first = ask('Original task');
+    await vi.waitFor(() =>
+      expect(mockSendMessageStream).toHaveBeenCalledTimes(1),
+    );
+    const second = ask('continue');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(mockSendMessageStream).toHaveBeenCalledTimes(1);
+    release();
+    expect(await first).toEqual({ stopReason: 'cancelled' });
+    await second;
+    expect(mockSendMessageStream.mock.calls[1][0]).toContainEqual({
+      text: 'Original task',
+    });
+  });
+
+  it.each([
+    { status: 500, carried: true },
+    { status: 400, carried: false },
+  ])(
+    'after HTTP $status, carries the failed request along: $carried',
+    async ({ status, carried }) => {
+      mockSendMessageStream
+        .mockImplementationOnce(async function* () {
+          yield { type: GeminiEventType.Content, value: 'partial' };
+          throw Object.assign(new Error('failed'), { status });
+        })
+        .mockImplementation(() => reply('ok'));
+      await expect(ask('Original task')).rejects.toThrow('failed');
+      await ask('continue');
+      expect(
+        JSON.stringify(mockSendMessageStream.mock.calls[1][0]).includes(
+          'Original task',
+        ),
+      ).toBe(carried);
     },
   );
 

@@ -8,7 +8,8 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/CharOfString/hachimi'
 license=('Apache-2.0')
 depends=('glibc' 'gcc-libs' 'libsecret')
-optdepends=('git: Git integration and checkpointing')
+optdepends=('git: Git integration and checkpointing'
+            'poppler: PDF text for models without PDF input')
 provides=("gxde-ai-core-git=$pkgver")
 conflicts=('gxde-ai-core-git')
 replaces=('gxde-ai-core-git')

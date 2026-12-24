@@ -310,6 +310,21 @@ original user prompt or re-executing previous tool calls. The checkpoint is
 session-local, replaced by a new prompt, and consumed after a successful retry.
 If unavailable, Core returns an error instead of restarting the task.
 
+A failed or cancelled turn can also be continued with an ordinary new prompt.
+Core restores the same checkpoint and sends the unsent parts together with the
+new message, so completed tool rounds and the original request are kept.
+Requests the provider refused (HTTP 400, 413 or 422, or a context overflow) are
+not carried along, because sending them again would fail again. Clients can
+detect this through `sessions.resumesInterrupted` in the `gxde-ai-core`
+capability metadata and should keep the session instead of creating a new one.
+
+### Output limit
+
+When a response reaches the output token limit, Core asks the model to continue,
+up to three times in a row, and then ends the turn with `max_tokens`. A tool
+call that was cut off is not run. Anthropic-protocol requests allow 32,000
+output tokens by default and fall back to the lower cap a model or relay names.
+
 ### Shell call details
 
 Tool call notifications include standard ACP `rawInput` so clients can retain

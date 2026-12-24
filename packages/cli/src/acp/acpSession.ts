@@ -28,6 +28,7 @@ import {
   convertToFunctionResponse,
   ToolConfirmationOutcome,
   getErrorStatus,
+  isContextWindowExceededError,
   DiscoveredMCPTool,
   ToolCallEvent,
   debugLogger,
@@ -61,7 +62,7 @@ import {
   getChatEnvironmentContext,
 } from '@google/gemini-cli-core';
 import * as acp from '@agentclientprotocol/sdk';
-import type { Part, FunctionCall } from '@google/genai';
+import { FinishReason, type Part, type FunctionCall } from '@google/genai';
 import type { LoadedSettings } from '../config/settings.js';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -88,6 +89,24 @@ const StructuredErrorSchema = z.object({
 
 const CHAT_MODE_ID = 'chat';
 
+/** How long a new prompt waits for the turn it replaces to wind down. */
+const CANCEL_SETTLE_MS = 10_000;
+const MAX_TRUNCATED_CONTINUATIONS = 3;
+const TRUNCATED_NOTE =
+  'Your previous response was cut off at the output token limit. Continue exactly where it stopped, without repeating it. A tool call that was cut off did not run: issue it again in smaller pieces, for example by writing a large file in several steps.';
+const INTERRUPTED_NOTE =
+  '[The previous turn was interrupted here, before it finished. The user now says:]\n\n';
+
+/** The provider refused the content itself, so sending it again cannot work. */
+function isRejectedRequest(error: unknown): boolean {
+  const status =
+    error instanceof acp.RequestError ? error.code : getErrorStatus(error);
+  return (
+    (status !== undefined && [400, 413, 422].includes(status)) ||
+    isContextWindowExceededError(error)
+  );
+}
+
 // Handle streamed thinking for GXDE AI See
 function thoughtChunk(thought: ThoughtSummary): string {
   return thought.text ?? `**${thought.subject}**\n${thought.description}`;
@@ -111,7 +130,14 @@ export class Session {
     parts: Part[];
     history: ReturnType<GeminiChat['getHistoryTurns']>;
     promptId: string;
+    /** Cancelled on purpose: a new message resumes it, a bare retry does not. */
+    cancelled?: boolean;
+    /** Rejected by the provider: can be retried, but not carried along. */
+    rejected?: boolean;
   };
+  private readonly superseded = new WeakSet<AbortController>();
+  private runningPrompt: Promise<unknown> = Promise.resolve();
+  private runningController?: AbortController;
   private commandHandler = new CommandHandler();
   private callIdCounter = 0;
   private currentModeId: acp.SessionModeId;
@@ -586,11 +612,13 @@ export class Session {
     );
     return journal.runTurn(
       async () => {
-        this.rewindTurn = { journal, id: conversationId, turn: messageIndex };
+        const mine = { journal, id: conversationId, turn: messageIndex };
+        this.rewindTurn = mine;
         try {
           return await this.promptInternal(params);
         } finally {
-          this.rewindTurn = undefined;
+          // The next turn may already have started while this one wound down.
+          if (this.rewindTurn === mine) this.rewindTurn = undefined;
         }
       },
       conversationId,
@@ -603,8 +631,33 @@ export class Session {
   ): Promise<acp.PromptResponse> {
     this.pendingPrompt?.abort();
     const pendingSend = new AbortController();
-    this.pendingPrompt = pendingSend;
+    const replaced = this.runningController;
+    this.pendingPrompt = this.runningController = pendingSend;
 
+    // The turn just cancelled still has to record where it stopped.
+    const previous = this.runningPrompt;
+    let finished = () => {};
+    this.runningPrompt = new Promise<void>((resolve) => (finished = resolve));
+    try {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([
+        previous,
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, CANCEL_SETTLE_MS);
+        }),
+      ]);
+      clearTimeout(timer);
+      if (replaced) this.superseded.add(replaced);
+      return await this.promptSettled(params, pendingSend);
+    } finally {
+      finished();
+    }
+  }
+
+  private async promptSettled(
+    params: acp.PromptRequest,
+    pendingSend: AbortController,
+  ): Promise<acp.PromptResponse> {
     await this.context.config.waitForMcpInit();
     const revision = skillsRevision();
     if (revision !== this.loadedSkillsRevision) {
@@ -630,14 +683,15 @@ export class Session {
   ): Promise<acp.PromptResponse> {
     const retry = params._meta?.['gxde-ai-core/retry'] === true;
     if (!retry) this.deniedExternalReads.clear();
-    const checkpoint = retry ? this.failedRequest : undefined;
+    const interrupted = this.failedRequest;
+    const checkpoint =
+      retry && !interrupted?.cancelled ? interrupted : undefined;
     if (retry && !checkpoint) {
       throw new acp.RequestError(
         -32602,
         'No interrupted model request to retry.',
       );
     }
-    this.failedRequest = undefined;
     if (checkpoint) this.chat.setHistory(structuredClone(checkpoint.history));
     const promptId =
       checkpoint?.promptId ?? Math.random().toString(16).slice(2);
@@ -730,6 +784,33 @@ export class Session {
       !checkpoint && this.currentModeId === CHAT_MODE_ID
         ? [...getChatEnvironmentContext(this.context.config), ...parts]
         : parts;
+    if (!checkpoint && interrupted && !interrupted.rejected) {
+      // Pick the interrupted task up where it stopped: completed tool rounds
+      // stay in the history and unsent parts travel with the new message.
+      this.chat.setHistory(structuredClone(interrupted.history));
+      currentParts = [
+        ...structuredClone(interrupted.parts),
+        { text: INTERRUPTED_NOTE },
+        ...currentParts,
+      ];
+    }
+    this.failedRequest = undefined;
+    const cancelled = (
+      history: ReturnType<GeminiChat['getHistoryTurns']>,
+      unsent: Part[],
+    ): acp.PromptResponse => {
+      // A turn that outlived the settle time must not touch its successor.
+      if (!this.superseded.has(pendingSend)) {
+        this.failedRequest = {
+          history: structuredClone(history),
+          parts: structuredClone(unsent),
+          promptId,
+          cancelled: true,
+        };
+      }
+      return { stopReason: 'cancelled' };
+    };
+    let truncatedResponses = 0;
     let turnCount = 0;
     const maxTurns = this.context.config.getMaxSessionTurns();
 
@@ -740,10 +821,11 @@ export class Session {
       }
 
       if (pendingSend.signal.aborted) {
-        return { stopReason: 'cancelled' };
+        return cancelled(this.chat.getHistoryTurns(), currentParts);
       }
 
       const toolCallRequests: ToolCallRequestInfo[] = [];
+      let truncated = false;
       let stopReason: acp.StopReason = 'end_turn';
       const requestStartedAt = new Date();
       const requestAccount =
@@ -776,12 +858,16 @@ export class Session {
 
         for await (const event of responseStream) {
           if (pendingSend.signal.aborted) {
-            return { stopReason: 'cancelled' };
+            return cancelled(
+              requestCheckpoint.history,
+              requestCheckpoint.parts,
+            );
           }
 
           switch (event.type) {
             case GeminiEventType.Retry:
               toolCallRequests.length = 0;
+              truncated = false;
               turnInputTokens =
                 turnOutputTokens =
                 turnCachedTokens =
@@ -816,6 +902,7 @@ export class Session {
               break;
 
             case GeminiEventType.Finished: {
+              truncated = event.value.reason === FinishReason.MAX_TOKENS;
               const usage = event.value.usageMetadata;
               if (usage) {
                 const billingRequest = await this.billing.recordAsync(
@@ -894,7 +981,10 @@ export class Session {
           !pendingSend.signal.aborted &&
           !(error instanceof Error && error.name === 'AbortError')
         ) {
-          this.failedRequest = requestCheckpoint;
+          this.failedRequest = {
+            ...requestCheckpoint,
+            rejected: isRejectedRequest(error),
+          };
         }
         if (getErrorStatus(error) === 429) {
           throw new acp.RequestError(
@@ -907,7 +997,7 @@ export class Session {
           pendingSend.signal.aborted ||
           (error instanceof Error && error.name === 'AbortError')
         ) {
-          return { stopReason: 'cancelled' };
+          return cancelled(requestCheckpoint.history, requestCheckpoint.parts);
         }
 
         if (error instanceof acp.RequestError) {
@@ -932,7 +1022,11 @@ export class Session {
           // The stream ended with an empty response or malformed tool call.
           // Treat this as a graceful end to the model's turn rather than a crash.
           this.failedRequest = undefined;
-          return buildPromptResponse('end_turn');
+          return buildPromptResponse(
+            'type' in error && error.type === 'MAX_TOKENS_EXCEEDED'
+              ? 'max_tokens'
+              : 'end_turn',
+          );
         }
 
         throw new acp.RequestError(
@@ -960,8 +1054,14 @@ export class Session {
         return buildPromptResponse(stopReason);
       }
 
+      truncatedResponses = truncated ? truncatedResponses + 1 : 0;
       if (toolCallRequests.length === 0) {
-        break;
+        if (!truncated) break;
+        if (truncatedResponses > MAX_TRUNCATED_CONTINUATIONS) {
+          return buildPromptResponse('max_tokens');
+        }
+        currentParts = [{ text: TRUNCATED_NOTE }];
+        continue;
       }
 
       const toolResponseParts: Part[] = [];
@@ -989,7 +1089,9 @@ export class Session {
         toolResponseParts.push(...responses.flat());
       }
 
-      currentParts = toolResponseParts;
+      currentParts = truncated
+        ? [...toolResponseParts, { text: TRUNCATED_NOTE }]
+        : toolResponseParts;
     }
 
     return buildPromptResponse('end_turn');

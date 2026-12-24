@@ -178,6 +178,8 @@ export class GeminiAgent {
               ],
             },
             sessions: {
+              // A new prompt continues a failed or cancelled turn.
+              resumesInterrupted: true,
               billing: 'gxde-ai-core/session/billing',
               rewind: 'gxde-ai-core/history/rewind',
               setProvider: 'gxde-ai-core/session/setProvider',

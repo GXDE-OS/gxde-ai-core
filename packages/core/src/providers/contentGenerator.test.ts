@@ -15,6 +15,10 @@ import {
 import { convertToFunctionResponse } from '../utils/generateContentResponseUtilities.js';
 import { stripToolCallIdPrefixes } from '../core/geminiChat.js';
 import type { ProviderAccount } from './types.js';
+import { isRetryableError } from '../utils/retry.js';
+import { pdfToText } from './pdfText.js';
+
+vi.mock('./pdfText.js', () => ({ pdfToText: vi.fn() }));
 
 const account: ProviderAccount = {
   id: 'account',
@@ -438,8 +442,143 @@ describe('provider protocol adapter', () => {
     expect(fetchMock.mock.calls[0][0]).toBe('https://example.test/v1/messages');
     expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toMatchObject({
       system: 'system',
-      max_tokens: 8192,
+      max_tokens: 32000,
     });
+  });
+
+  const anthropic = () =>
+    new ProviderContentGenerator(
+      { ...account, protocol: 'anthropic' },
+      'private-key',
+      () => 'chat',
+    );
+  const hello = { model: 'chat', contents: 'hi' };
+  const rejection = (message: string) =>
+    new Response(JSON.stringify({ error: { message } }), { status: 400 });
+
+  it('drops a tool call cut off at the output limit and keeps complete ones', async () => {
+    const tool = (index: number, json: string) => [
+      {
+        type: 'content_block_start',
+        index,
+        content_block: { type: 'tool_use', id: `t${index}`, name: 'write' },
+      },
+      { type: 'content_block_delta', index, delta: { partial_json: json } },
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          sse([
+            ...tool(0, '{"path":"a"}'),
+            ...tool(1, '{"path":"b","content":"unfin'),
+            { type: 'message_delta', delta: { stop_reason: 'max_tokens' } },
+          ]),
+        ),
+    );
+    const result = await anthropic().generateContent(hello);
+    expect(result.functionCalls?.map((call) => call.id)).toEqual(['t0']);
+    expect(JSON.stringify(result.candidates)).toContain('was not run');
+    expect(result.candidates?.[0].finishReason).toBe(FinishReason.MAX_TOKENS);
+  });
+
+  it('falls back to and remembers the output cap a model names', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        rejection(
+          'max_tokens: 32000 > 4096, which is the maximum allowed number of output tokens',
+        ),
+      )
+      .mockImplementation(async () =>
+        sse([{ type: 'message_delta', delta: { stop_reason: 'end_turn' } }]),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const generator = anthropic();
+    await generator.generateContent(hello);
+    await generator.generateContent(hello);
+    expect(
+      fetchMock.mock.calls.map((call) => JSON.parse(call[1].body).max_tokens),
+    ).toEqual([32000, 4096, 4096]);
+  });
+
+  it.each([
+    [{ type: 'overloaded_error', message: 'Overloaded' }, 529, true],
+    [{ message: 'upstream reset' }, 500, true],
+    [{ code: 'rate_limit_exceeded', message: 'slow down' }, 429, true],
+    [{ code: 'insufficient_quota', message: 'pay up' }, 400, false],
+    [{ type: 'invalid_request_error', message: 'bad' }, 400, false],
+  ])('classifies the streaming error %j', async (error, status, retryable) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sse([{ error }])));
+    const failure = await new ProviderContentGenerator(
+      account,
+      'private-key',
+      () => 'chat',
+    )
+      .generateContent(hello)
+      .catch((e: unknown) => e);
+    expect(failure).toMatchObject({
+      status,
+      message: expect.stringContaining(error.message),
+    });
+    expect(isRetryableError(failure)).toBe(retryable);
+  });
+
+  it("includes the provider's explanation without credentials", async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          rejection('Unknown field for private-key / sk-abcdef123'),
+        ),
+    );
+    const failure = await anthropic()
+      .generateContent(hello)
+      .catch((e: Error) => e.message);
+    expect(failure).toContain('(HTTP 400): Unknown field');
+    expect(failure).not.toMatch(/private-key|sk-abc/);
+  });
+
+  it('sends PDF text once a model rejects the document itself', async () => {
+    vi.mocked(pdfToText).mockResolvedValue('PDF TEXT');
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{}', { status: 400 }))
+      .mockImplementation(async () =>
+        sse([
+          { choices: [{ delta: { content: 'ok' }, finish_reason: 'stop' }] },
+        ]),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const generator = new ProviderContentGenerator(
+      account,
+      'key',
+      () => 'chat',
+    );
+    const request = {
+      model: 'chat',
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            { text: 'read' },
+            { inlineData: { mimeType: 'application/pdf', data: 'JVBERg==' } },
+          ],
+        },
+      ],
+    };
+    await generator.generateContent(request);
+    await generator.generateContent(request);
+    const bodies = fetchMock.mock.calls.map((call) => String(call[1].body));
+    expect(bodies.map((body) => body.includes('JVBERg=='))).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect(bodies[2]).toContain('PDF TEXT');
+    expect(pdfToText).toHaveBeenCalledTimes(1);
   });
 
   it('rejects Gemini-only tools rather than pretending to execute them', async () => {

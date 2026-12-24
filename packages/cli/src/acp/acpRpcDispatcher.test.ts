@@ -196,6 +196,7 @@ describe('GeminiAgent - RPC Dispatcher', () => {
           ],
         },
         sessions: {
+          resumesInterrupted: true,
           billing: 'gxde-ai-core/session/billing',
           rewind: 'gxde-ai-core/history/rewind',
           setProvider: 'gxde-ai-core/session/setProvider',

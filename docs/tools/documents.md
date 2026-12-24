@@ -37,10 +37,15 @@ results remain paired, including multiple tools returning documents together.
 | Mistral preset                     | `document_url` with a base64 PDF data URI                |
 | Gemini                             | Existing native `inlineData` PDF handling                |
 
-The endpoint **and model** must support the corresponding PDF input. Protocol
-compatibility alone is not a promise of document capability, including at relay
-endpoints. Core does not download arbitrary `fileData` URIs in the provider
-adapter. Use a local read or embedded resource instead.
+When a model rejects the document (HTTP 400, 404, 415 or 422), Core sends the
+request again with the PDF's text instead and remembers this for the model. The
+text comes from `pdftotext` (`poppler-utils` on Debian, `poppler` on Arch); if
+it is missing or the PDF is a scan, the model is told so and the turn goes on.
+
+For native input, the endpoint **and model** must support the corresponding PDF
+input. Protocol compatibility alone is not a promise of document capability,
+including at relay endpoints. Core does not download arbitrary `fileData` URIs
+in the provider adapter. Use a local read or embedded resource instead.
 
 Local reads already enforce a 20 MiB file bound. The port also rejects inline
 PDFs over 20 MiB before sending OpenAI/Anthropic/Mistral requests, including ACP
@@ -48,9 +53,8 @@ blobs that bypass local reads. Providers can have lower file, page or token
 limits. Invalid/unsupported media is an error, not a silently omitted
 attachment.
 
-No PDF text extraction, local OCR, Office conversion or new native dependency is
-introduced. Text-only models need externally extracted text. Scans need a model
-that supports visual PDF input.
+Local OCR and Office conversion are not included. Scans need a model that
+supports visual PDF input.
 
 ## Source and license
 

@@ -9,9 +9,11 @@ import {
   anthropicMediaBlock,
   type InlineMediaBlock,
 } from './documentContent.js';
+import { pdfToText } from './pdfText.js';
 import {
   GenerateContentResponse,
   FinishReason,
+  type Blob,
   type Content,
   type Part,
   type GenerateContentParameters,
@@ -151,12 +153,108 @@ const anthropicEventSchema = z.object({
 const CONTEXT_WINDOW_EXCEEDED =
   'Provider request exceeds the model context window.';
 
-function streamError(error: unknown): Error {
-  return new Error(
-    isContextWindowExceededError(JSON.stringify(error) ?? '')
-      ? CONTEXT_WINDOW_EXCEEDED
-      : 'Provider reported a streaming error.',
+// Every Claude model since Claude 4 accepts this. Older models and relays with
+// a lower cap reject it, and the request falls back to the limit they name.
+const DEFAULT_ANTHROPIC_MAX_TOKENS = 32_000;
+const FALLBACK_ANTHROPIC_MAX_TOKENS = 8192;
+
+const errorBodySchema = z.object({
+  type: z.string().nullish(),
+  code: z.union([z.string(), z.number()]).nullish(),
+  status: z.union([z.string(), z.number()]).nullish(),
+  message: z.string().nullish(),
+});
+
+/** The provider's own explanation on one line, without credentials. */
+function errorDetail(message: string | null | undefined, apiKey: string) {
+  let text = message ?? '';
+  if (apiKey) {
+    text = text.split(apiKey).join('***');
+  }
+
+  text = text
+    .replace(/\b(sk|key|Bearer)[-_ ][\w.*-]{6,}/gi, '***')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return text.length > 300 ? `${text.slice(0, 300)}…` : text;
+}
+
+function httpErrorDetail(body: string, apiKey: string): string {
+  try {
+    const json: unknown = JSON.parse(body);
+    const parsed = z
+      .union([z.object({ error: errorBodySchema }), errorBodySchema])
+      .parse(json);
+    return errorDetail(
+      'error' in parsed ? parsed.error.message : parsed.message,
+      apiKey,
+    );
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * An error event inside a stream that started with HTTP 200. Such failures are
+ * mostly transient, so they get a retryable status unless the provider names a
+ * permanent cause.
+ */
+function streamError(error: unknown, apiKey: string): Error {
+  if (isContextWindowExceededError(JSON.stringify(error) ?? '')) {
+    return new Error(CONTEXT_WINDOW_EXCEEDED);
+  }
+
+  const parsed = errorBodySchema.safeParse(
+    typeof error === 'string' ? { message: error } : error,
   );
+  const body = parsed.success ? parsed.data : {};
+  const kind = [body.type, body.code, body.status].filter(Boolean).join(' ');
+  const named = [body.status, body.code]
+    .map(Number)
+    .find((value) => value >= 400 && value < 600);
+  const permanent =
+    /invalid|authentication|permission|not_found|billing|insufficient|quota|arrear|content_filter|data_inspection|too_large|unsupported/i;
+  const status =
+    named ??
+    (permanent.test(kind)
+      ? 400
+      : /overloaded/i.test(kind)
+        ? 529
+        : /rate_?limit|throttl/i.test(kind)
+          ? 429
+          : 500);
+  const detail = errorDetail(body.message, apiKey);
+  return Object.assign(
+    new Error(
+      `Provider reported a streaming error${kind ? ` (${errorDetail(kind, apiKey)})` : ''}${detail ? `: ${detail}` : '.'}`,
+    ),
+    { status },
+  );
+}
+
+function isPdf(media: Blob | undefined): media is Blob & { data: string } {
+  return (
+    !!media?.data &&
+    media.mimeType?.split(';', 1)[0].trim().toLowerCase() === 'application/pdf'
+  );
+}
+
+function pdfsIn(request: GenerateContentParameters) {
+  return contents(request.contents)
+    .flatMap((content) => content.parts ?? [])
+    .flatMap((part) => [
+      part.inlineData,
+      ...(part.functionResponse?.parts ?? []).map((p) => p.inlineData),
+    ])
+    .filter(isPdf);
+}
+
+function isCompleteCall(call: { arguments: string }): boolean {
+  try {
+    return !!call.arguments.trim() && !!JSON.parse(call.arguments);
+  } catch {
+    return false;
+  }
 }
 
 type MessageBlock = { type: 'text'; text: string } | InlineMediaBlock;
@@ -240,7 +338,15 @@ function toolSchema(value: unknown): unknown {
 export function openAIMessages(
   request: GenerateContentParameters,
   documentFormat: 'file' | 'document_url' = 'file',
+  pdfTexts?: ReadonlyMap<string, string>,
 ): OpenAIMessage[] {
+  const mediaBlock = (media: Blob): MessageBlock => {
+    const text = isPdf(media) ? pdfTexts?.get(media.data) : undefined;
+    return text === undefined
+      ? inlineMediaBlock(media, documentFormat)
+      : { type: 'text', text };
+  };
+
   const result: OpenAIMessage[] = [];
   const system = systemText(request);
   if (system) {
@@ -261,7 +367,7 @@ export function openAIMessages(
           blocks.push({ type: 'text', text: part.text });
         }
       } else if (part.inlineData) {
-        blocks.push(inlineMediaBlock(part.inlineData, documentFormat));
+        blocks.push(mediaBlock(part.inlineData));
       } else if (part.functionCall) {
         if (
           !reasoning &&
@@ -307,7 +413,7 @@ export function openAIMessages(
         // OpenCode keeps tool media outside JSON tool output, in the next user content.
         for (const media of response.parts ?? []) {
           if (media.inlineData) {
-            blocks.push(inlineMediaBlock(media.inlineData, documentFormat));
+            blocks.push(mediaBlock(media.inlineData));
           }
         }
       } else if (part.fileData) {
@@ -335,9 +441,10 @@ export function openAIMessages(
 
 function anthropicMessages(
   request: GenerateContentParameters,
+  pdfTexts?: ReadonlyMap<string, string>,
 ): Array<{ role: string; content: Json[] }> {
   const result: Array<{ role: string; content: Json[] }> = [];
-  for (const message of openAIMessages(request)) {
+  for (const message of openAIMessages(request, 'file', pdfTexts)) {
     if (message['role'] === 'system') {
       continue;
     }
@@ -534,6 +641,13 @@ export class ThinkTagSplitter {
 }
 
 export class ProviderContentGenerator implements ContentGenerator {
+  // Learned from rejections, so later requests are right the first time.
+  private readonly outputLimits = new Map<string, number>();
+
+  private readonly withoutPdfInput = new Set<string>();
+
+  private readonly pdfTexts = new Map<string, string>();
+
   constructor(
     private readonly account: ProviderAccount,
     private readonly apiKey: string,
@@ -633,15 +747,24 @@ export class ProviderContentGenerator implements ContentGenerator {
             },
           },
     );
-    const body: Json = {
-      model: model.id,
-      stream: true,
-      messages: anthropic
-        ? anthropicMessages(request)
+    const pdfs = pdfsIn(request);
+    const messages = (pdfTexts?: ReadonlyMap<string, string>) =>
+      anthropic
+        ? anthropicMessages(request, pdfTexts)
         : openAIMessages(
             request,
             this.account.providerId === 'mistral' ? 'document_url' : 'file',
-          ),
+            pdfTexts,
+          );
+    let pdfAsText = pdfs.length > 0 && this.withoutPdfInput.has(model.id);
+    const body: Json = {
+      model: model.id,
+      stream: true,
+      messages: messages(
+        pdfAsText
+          ? await this.extractPdfs(pdfs, request.config?.abortSignal)
+          : undefined,
+      ),
       ...(tools.length ? { tools } : {}),
       ...(request.config?.temperature !== undefined
         ? { temperature: request.config.temperature }
@@ -653,7 +776,10 @@ export class ProviderContentGenerator implements ContentGenerator {
         ? {
             system: systemText(request),
             ...(effort ? { output_config: { effort } } : {}),
-            max_tokens: request.config?.maxOutputTokens ?? 8192,
+            max_tokens:
+              request.config?.maxOutputTokens ??
+              this.outputLimits.get(model.id) ??
+              DEFAULT_ANTHROPIC_MAX_TOKENS,
           }
         : {
             stream_options: { include_usage: true },
@@ -729,8 +855,63 @@ export class ProviderContentGenerator implements ContentGenerator {
       }
     }
 
+    if (
+      anthropic &&
+      result.status === 400 &&
+      request.config?.maxOutputTokens === undefined &&
+      Number(body['max_tokens']) > FALLBACK_ANTHROPIC_MAX_TOKENS
+    ) {
+      const rejection = await result.clone().text();
+      if (/max_tokens|max(imum)? output tokens/i.test(rejection)) {
+        // "max_tokens: 32000 > 8192, which is the maximum allowed ..."
+        const cap = Number(
+          /max_tokens\D{0,5}\d+\s*>\s*(\d+)/.exec(rejection)?.[1],
+        );
+        const limit =
+          cap > 0 && cap < Number(body['max_tokens'])
+            ? cap
+            : FALLBACK_ANTHROPIC_MAX_TOKENS;
+        body['max_tokens'] = limit;
+        result = await send();
+        // "input length and max_tokens exceed context limit" depends on the
+        // prompt, so only a cap named for the model is remembered.
+        if (result.ok && limit === cap) {
+          this.outputLimits.set(model.id, limit);
+        }
+      }
+    }
+
+    // Capability lists rarely say whether a model reads PDFs. Try natively and
+    // fall back to extracted text instead of failing the whole turn.
+    if (
+      pdfs.length &&
+      !pdfAsText &&
+      [400, 404, 415, 422].includes(result.status)
+    ) {
+      const rejection = await result.clone().text();
+      if (
+        !isContextWindowExceededError({
+          status: result.status,
+          message: rejection.slice(0, 4096),
+        })
+      ) {
+        pdfAsText = true;
+        body['messages'] = messages(
+          await this.extractPdfs(pdfs, request.config?.abortSignal),
+        );
+        result = await send();
+        if (result.ok) {
+          this.withoutPdfInput.add(model.id);
+        }
+      }
+    }
+
     if (!result.ok) {
       const text = await result.text().catch(() => '');
+      // Authentication errors tend to echo parts of the key.
+      const detail = [401, 403].includes(result.status)
+        ? ''
+        : httpErrorDetail(text, this.apiKey);
 
       throw Object.assign(
         new Error(
@@ -739,7 +920,7 @@ export class ProviderContentGenerator implements ContentGenerator {
             message: text.slice(0, 4096),
           })
             ? `${CONTEXT_WINDOW_EXCEEDED} (HTTP ${result.status})`
-            : `Provider request failed (HTTP ${result.status}). Check the account endpoint, key, model and quota.`,
+            : `Provider request failed (HTTP ${result.status})${detail ? `: ${detail}` : '. Check the account endpoint, key, model and quota.'}`,
         ),
         { status: result.status },
       );
@@ -750,6 +931,28 @@ export class ProviderContentGenerator implements ContentGenerator {
     }
 
     return this.parseStream(result.body, anthropic, openRouter);
+  }
+
+  private async extractPdfs(
+    pdfs: Array<Blob & { data: string }>,
+    signal?: AbortSignal,
+  ): Promise<ReadonlyMap<string, string>> {
+    const texts = new Map<string, string>();
+    for (const pdf of pdfs) {
+      const text =
+        this.pdfTexts.get(pdf.data) ??
+        (await pdfToText(pdf.data, pdf.displayName, signal));
+      signal?.throwIfAborted();
+      texts.set(pdf.data, text);
+    }
+
+    // The history repeats its documents on every request; forget older ones.
+    this.pdfTexts.clear();
+    for (const [data, text] of texts) {
+      this.pdfTexts.set(data, text);
+    }
+
+    return texts;
   }
 
   private async *parseStream(
@@ -777,7 +980,7 @@ export class ProviderContentGenerator implements ContentGenerator {
       if (anthropic) {
         const event = anthropicEventSchema.parse(JSON.parse(data));
         if (event.type === 'error') {
-          throw streamError(event.error);
+          throw streamError(event.error, this.apiKey);
         }
 
         const usage = event.usage ?? event.message?.usage;
@@ -827,7 +1030,7 @@ export class ProviderContentGenerator implements ContentGenerator {
       } else {
         const chunk = openAIChunkSchema.parse(JSON.parse(data));
         if (chunk.error) {
-          throw streamError(chunk.error);
+          throw streamError(chunk.error, this.apiKey);
         }
 
         const choice = chunk.choices?.[0];
@@ -916,12 +1119,35 @@ export class ProviderContentGenerator implements ContentGenerator {
     }
 
     const parts: Part[] = [];
+    // The output limit can cut the last call short. Running it with partial
+    // arguments would be wrong, and failing would lose the whole turn.
+    if (finish === FinishReason.MAX_TOKENS && calls.length) {
+      const last = calls[calls.length - 1];
+      if (!isCompleteCall(last)) {
+        calls.pop();
+        yield response([
+          {
+            text: `\n\n[Tool call "${last.name}" was cut off at the output token limit and was not run.]\n\n`,
+          },
+        ]);
+      }
+    }
+
     for (const call of calls) {
       if (!call.id || !call.name) {
         throw new Error('Provider returned an incomplete tool call.');
       }
 
-      const args: unknown = JSON.parse(call.arguments || '{}');
+      let args: unknown;
+      try {
+        args = JSON.parse(call.arguments || '{}');
+      } catch {
+        throw Object.assign(
+          new Error('Provider returned malformed tool arguments.'),
+          { code: 'ERR_STREAM_PREMATURE_CLOSE' },
+        );
+      }
+
       if (!args || typeof args !== 'object' || Array.isArray(args)) {
         throw new Error('Invalid tool arguments from provider.');
       }

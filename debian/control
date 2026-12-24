@@ -20,5 +20,5 @@ Homepage: https://github.com/CharOfString/hachimi
 Package: gxde-ai-core
 Architecture: any
 Depends: ${misc:Depends}, ${gxde:Depends}
-Recommends: git, libsecret-1-0
+Recommends: git, libsecret-1-0, poppler-utils
 Description: GXDE's core AI backend based on Google's Gemini CLI and CharOfString's Hachimi CLI.
