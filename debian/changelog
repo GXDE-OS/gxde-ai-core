@@ -1,3 +1,9 @@
+gxde-ai-core (1.0.3-beta3) unstable; urgency=medium
+
+  * 修复了YOLO模式的诸多问题
+
+ -- CharOfString <root@charofstring.cc>  Wed, 23 Dec 2026 18:43:37 -0600
+
 gxde-ai-core (1.0.3-beta2) unstable; urgency=medium
 
   * 引导所有模型优先使用 web_fetch 读取网页，保留必要的 shell 回退
