@@ -275,6 +275,28 @@ describe('policy.ts', () => {
       );
     });
 
+    it('should not downgrade YOLO when a pending edit is allowed for the session', async () => {
+      const mockConfig = {
+        getApprovalMode: vi.fn().mockReturnValue(ApprovalMode.YOLO),
+        setApprovalMode: vi.fn(),
+      } as unknown as Mocked<Config>;
+      (mockConfig as unknown as { config: Config }).config =
+        mockConfig as Config;
+      const mockMessageBus = {
+        publish: vi.fn(),
+      } as unknown as Mocked<MessageBus>;
+
+      await updatePolicy(
+        { name: 'replace' } as AnyDeclarativeTool,
+        ToolConfirmationOutcome.ProceedAlways,
+        undefined,
+        mockConfig,
+        mockMessageBus,
+      );
+
+      expect(mockConfig.setApprovalMode).not.toHaveBeenCalled();
+    });
+
     it('should preserve the original mode set when a session allow triggers AUTO_EDIT', async () => {
       let currentMode = ApprovalMode.DEFAULT;
       const mockConfig = {

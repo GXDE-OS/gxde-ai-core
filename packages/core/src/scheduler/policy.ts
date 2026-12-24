@@ -122,7 +122,12 @@ export async function updatePolicy(
   const currentMode = context.config.getApprovalMode();
 
   // Mode Transitions (AUTO_EDIT)
-  if (isAutoEditTransition(tool, outcome)) {
+  // The user may have switched to YOLO while this confirmation was pending;
+  // never downgrade that choice.
+  if (
+    currentMode !== ApprovalMode.YOLO &&
+    isAutoEditTransition(tool, outcome)
+  ) {
     context.config.setApprovalMode(ApprovalMode.AUTO_EDIT);
   }
 
