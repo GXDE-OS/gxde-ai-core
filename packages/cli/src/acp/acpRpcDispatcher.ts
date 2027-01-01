@@ -78,6 +78,10 @@ const providerIdSchema = z.object({
 
 const providerModelsParamsSchema = z.object({
   accountId: z.string().uuid().optional(),
+  /** 客户端正在添加新账号（尚未保存）时直接传入的表单值。 */
+  baseUrl: z.string().url().optional(),
+  protocol: z.enum(['openai', 'anthropic', 'gemini']).optional(),
+  apiKey: z.string().trim().min(1).optional(),
 });
 
 const providerActivateParamsSchema = z.object({
@@ -351,7 +355,9 @@ export class GeminiAgent {
   }
 
   /**
-   * 用账号保存的 API Key 去供应商那边拉模型列表（GET /models）。
+   * 用账号的 API Key 去供应商那边拉模型列表（GET /models）。
+   * accountId 未传时也可以带 baseUrl/protocol/apiKey 表单值，
+   * 供客户端在添加新账号（尚未保存）时直接拉取。
    * 不落盘：客户端决定要不要写回账号的 models。
    */
   private async providerAccountModels(
@@ -366,19 +372,60 @@ export class GeminiAgent {
     }
 
     const store = readAccounts();
-    const account = parsed.data.accountId
-      ? store.accounts.find((item) => item.id === parsed.data.accountId)
-      : getActiveAccount();
+    let account: ProviderAccount | undefined;
+    let apiKey: string | undefined;
+    if (parsed.data.accountId) {
+      account = store.accounts.find(
+        (item) => item.id === parsed.data.accountId,
+      );
+      if (!account) {
+        throw new acp.RequestError(
+          -32000,
+          `Provider account not found: ${parsed.data.accountId}`,
+        );
+      }
+      apiKey = await loadAccountKey(account.id);
+    } else if (
+      parsed.data.baseUrl !== undefined ||
+      parsed.data.protocol !== undefined ||
+      parsed.data.apiKey !== undefined
+    ) {
+      /*
+       * 客户端正在添加一个尚未保存的新账号：直接用表单里的
+       * 地址/协议/密钥拉模型列表，不依赖已保存的账号。
+       */
+      if (
+        !parsed.data.baseUrl ||
+        !parsed.data.protocol ||
+        !parsed.data.apiKey
+      ) {
+        throw new acp.RequestError(
+          -32602,
+          'Fetching models for an unsaved account requires baseUrl, protocol and apiKey.',
+        );
+      }
+      account = {
+        id: '',
+        name: '',
+        providerId: 'custom',
+        protocol: parsed.data.protocol,
+        baseUrl: parsed.data.baseUrl,
+        models: [],
+        model: '',
+      };
+      apiKey = parsed.data.apiKey;
+    } else {
+      account = getActiveAccount();
+      if (account) {
+        apiKey = await loadAccountKey(account.id);
+      }
+    }
     if (!account) {
       throw new acp.RequestError(
         -32000,
-        parsed.data.accountId
-          ? `Provider account not found: ${parsed.data.accountId}`
-          : 'No active provider account. Activate one first.',
+        'No active provider account. Activate one first.',
       );
     }
-
-    const apiKey = await loadAccountKey(account.id);
     if (!apiKey) {
       throw new acp.RequestError(
         -32000,

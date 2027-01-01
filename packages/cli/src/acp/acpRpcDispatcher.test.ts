@@ -10,6 +10,7 @@ import {
   expect,
   vi,
   beforeEach,
+  afterEach,
   type Mock,
   type Mocked,
 } from 'vitest';
@@ -149,6 +150,10 @@ describe('GeminiAgent - RPC Dispatcher', () => {
     vi.mocked(selectAccount).mockImplementation(() => {});
 
     agent = new GeminiAgent(mockConfig, mockSettings, mockArgv, mockConnection);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it('should initialize with provider-account-only auth methods', async () => {
@@ -499,6 +504,77 @@ describe('GeminiAgent - RPC Dispatcher', () => {
         activeAccountId: account.id,
         account,
       });
+    });
+
+    it('fetches models for an unsaved new account using the form values', async () => {
+      const mock = vi
+        .fn()
+        .mockResolvedValue(
+          new Response(JSON.stringify({ data: [{ id: 'new-model' }] })),
+        );
+      vi.stubGlobal('fetch', mock);
+
+      const result = await agent.extMethod(
+        'gxde-ai-core/auth/providers/models',
+        {
+          baseUrl: 'https://api.example.com/v1',
+          protocol: 'openai',
+          apiKey: 'sk-form-key',
+        },
+      );
+
+      expect(mock.mock.calls[0][0]).toBe('https://api.example.com/v1/models');
+      expect(mock.mock.calls[0][1].headers.Authorization).toBe(
+        'Bearer sk-form-key',
+      );
+      expect(result).toMatchObject({
+        accountId: '',
+        protocol: 'openai',
+        baseUrl: 'https://api.example.com/v1',
+        models: [{ id: 'new-model', configured: false }],
+      });
+    });
+
+    it('fetches models with the stored key of a saved account', async () => {
+      vi.mocked(readAccounts).mockReturnValue({
+        version: 1,
+        accounts: [account],
+        activeId: account.id,
+      });
+      vi.mocked(loadAccountKey).mockResolvedValue('secret');
+      const mock = vi
+        .fn()
+        .mockResolvedValue(
+          new Response(JSON.stringify({ data: [{ id: 'deepseek-chat' }] })),
+        );
+      vi.stubGlobal('fetch', mock);
+
+      const result = await agent.extMethod(
+        'gxde-ai-core/auth/providers/models',
+        { accountId: account.id },
+      );
+
+      expect(mock.mock.calls[0][0]).toBe('https://api.deepseek.com/models');
+      expect(mock.mock.calls[0][1].headers.Authorization).toBe('Bearer secret');
+      expect(result).toMatchObject({
+        accountId: account.id,
+        models: [{ id: 'deepseek-chat', configured: true }],
+      });
+    });
+
+    it('reports no active provider account when nothing is selected or filled in', async () => {
+      await expect(
+        agent.extMethod('gxde-ai-core/auth/providers/models', {}),
+      ).rejects.toThrow('No active provider account');
+    });
+
+    it('rejects an unsaved account form that is missing its API key', async () => {
+      await expect(
+        agent.extMethod('gxde-ai-core/auth/providers/models', {
+          baseUrl: 'https://api.example.com/v1',
+          protocol: 'openai',
+        }),
+      ).rejects.toThrow('requires baseUrl, protocol and apiKey');
     });
 
     it('rejects unknown extension methods', async () => {
