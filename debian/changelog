@@ -1,3 +1,11 @@
+gxde-ai-core (1.0.3-beta4) unstable; urgency=medium
+
+  * 修复 gxde-ai-core/auth/providers/models 只认 accountId 的问题：accountId
+    未传时支持用表单里的 baseUrl/protocol/apiKey 拉取模型列表，供客户端
+    添加新账号（尚未保存）时直接获取；表单不完整时返回明确错误
+
+ -- shenmo <shenmo@spark-app.store>  Fri, 01 Jan 2027 22:13:16 +0800
+
 gxde-ai-core (1.0.3-beta3) unstable; urgency=medium
 
   * 修复了YOLO模式的诸多问题
